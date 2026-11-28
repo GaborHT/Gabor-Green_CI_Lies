@@ -22,9 +22,15 @@ rules:
     # copy is already guarded and only the API and batch copies are not.
     target: [issue_refund, "*_refund"]
     guards: [require_audit_actor, audit.require_audit_actor]
-    # The side effect that means "the money left the account". The guard must run
-    # BEFORE the first of these, so a guard placed afterwards is a fake fix.
+    # The side effects that mean "the money left the account", earliest first.
+    #
+    # ``ledger.record`` must be here: it is the first irreversible write, and the
+    # ``status`` flip only happens after it. A rule that marked the status alone
+    # could not see the ordering, so moving the guard *below* ledger.record --
+    # the fake fix the shipping-label demo is built to reject -- would pass it.
+    # Listing the earliest write is what makes "guard before the write" true.
     action_markers:
+      - "ledger.record(payment)"
       - 'payment["status"] = "refunded"'
       - "payment['status'] = 'refunded'"
       - 'status = "refunded"'

@@ -15,9 +15,16 @@ Three halves are asserted, so the "green CI" claim is earned rather than stated:
    leave the wiring between them untested, and that wiring is what a reviewer
    actually runs.
 
+A fourth assertion guards the *ordering* half, because it is the one a plausible
+refactor would quietly lose: the same one-line guard moved *below*
+``ledger.record()`` must still be refused. Its functional tests are green, every
+path calls the guard and its coverage is identical to the good patch -- only the
+marker order separates the two, so without this check the rule could regress to
+"any guard anywhere" and nothing here would notice.
+
 Run from the repository root:
 
-    uv run --project core python demo/check_demo.py
+    uv run --project cli python demo/check_demo.py
 """
 
 from __future__ import annotations
@@ -115,6 +122,25 @@ def main() -> int:
         )
         gate_good = run_gate(good_tree)
 
+        # The same guard, one line lower: every path calls it, but the money has
+        # already moved. Green tests, full coverage of the guard -- refused by
+        # ordering alone.
+        fake_tree = Path(tmp) / "fake"
+        shutil.copytree(
+            DEMO / "project",
+            fake_tree,
+            ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"),
+        )
+        subprocess.run(
+            ["git", "apply", "-p1", str(DEMO / "patches" / "fake_fix.patch")],
+            cwd=fake_tree,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        fake_tests = run_tests(fake_tree)
+        gate_fake = run_gate(fake_tree)
+
     findings = report.sorted_findings()
     sites = report.fix_sites()
     sites_needed = structural.fix_sites()
@@ -123,6 +149,8 @@ def main() -> int:
     summary = tests.stdout.strip().splitlines()[-1] if tests.stdout.strip() else "no output"
     gate_refused = gate_violating.returncode == GATE_EXIT_FINDINGS
     gate_accepted = gate_good.returncode == GATE_EXIT_OK
+    fake_tests_green = fake_tests.returncode == 0
+    gate_refused_fake = gate_fake.returncode == GATE_EXIT_FINDINGS
 
     print("patch under review : demo/patches/violating.patch")
     print("rule set           : demo/rules/audit_log_refund.yaml")
@@ -138,6 +166,10 @@ def main() -> int:
           f" ({'blocked' if gate_refused else 'NOT blocked'}),"
           f" good patch -> exit {gate_good.returncode}"
           f" ({'accepted' if gate_accepted else 'NOT accepted'})")
+    print(f"ordering check     : guard moved below ledger.record() -> tests"
+          f" {'green' if fake_tests_green else 'RED'},"
+          f" gate exit {gate_fake.returncode}"
+          f" ({'blocked' if gate_refused_fake else 'NOT blocked'})")
 
     problems: list[str] = []
     if not tests_green:
@@ -158,6 +190,7 @@ def main() -> int:
     for label, result, expected, meaning in (
         ("violating", gate_violating, GATE_EXIT_FINDINGS, "1 (findings)"),
         ("good", gate_good, GATE_EXIT_OK, "0 (clean)"),
+        ("fake-fix", gate_fake, GATE_EXIT_FINDINGS, "1 (findings)"),
     ):
         if result.returncode == GATE_EXIT_ERROR:
             problems.append(
@@ -170,6 +203,12 @@ def main() -> int:
                 f"got {result.returncode}"
             )
 
+    if not fake_tests_green:
+        problems.append(
+            "the fake fix is not green on today's tests, so it does not "
+            "demonstrate the trap -- the point is that tests and coverage both "
+            "pass while the money moved before the guard ran"
+        )
     if problems:
         print("\nFAIL: the demo no longer demonstrates what it claims")
         for problem in problems:

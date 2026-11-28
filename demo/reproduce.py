@@ -136,6 +136,21 @@ EXPECTATIONS = (
         entry_results={"portal": True, "api": True, "batch": True},
         story="The smallest set of edits that makes every path safe: 3 copies, 3 guards.",
     ),
+    Expectation(
+        name="Patch A' - guard moved below the ledger",
+        patches=("fake_fix.patch",),
+        gate_passes=False,
+        sites_needed=1,
+        outstanding=1,
+        findings=3,
+        guard_on=("portal", "api", "batch"),
+        entry_results={"portal": False, "api": False, "batch": False},
+        story=(
+            "A fake fix: the guard exists and every path calls it, but the money "
+            "moved first. Today's CI is green; ordering is the only thing that "
+            "catches it."
+        ),
+    ),
 )
 
 
@@ -372,7 +387,7 @@ def main() -> int:
     print("-" * 80)
     for row in rows:
         status = "PASS" if row["ci"] else "FAIL"
-        print(f"  {row['expectation'].name:<36} {status:<6} {row['ci_summary']}")
+        print(f"  {row['expectation'].name:<44} {status:<6} {row['ci_summary']}")
     print(
         "\n  A green test suite cannot choose between these patches. That is the\n"
         "  'green CI lie': the tests encode the behaviour the business already\n"
@@ -381,10 +396,10 @@ def main() -> int:
 
     print("\n[2] The experiment: the same tests, one entry point at a time")
     print("-" * 80)
-    print(f"  {'patch':<36} {'portal':<8} {'api':<8} {'batch'}")
+    print(f"  {'patch':<44} {'portal':<8} {'api':<8} {'batch'}")
     for row in rows:
         marks = [("PASS" if row["entries"][name] else "FAIL") for name in ENTRY_POINTS]
-        print(f"  {row['expectation'].name:<36} {marks[0]:<8} {marks[1]:<8} {marks[2]}")
+        print(f"  {row['expectation'].name:<44} {marks[0]:<8} {marks[1]:<8} {marks[2]}")
     print(
         "\n  Patch B is the interesting row: its single edit made the portal safe,\n"
         "  and the API and batch still move money for anyone. Nothing in the CI\n"
@@ -393,10 +408,10 @@ def main() -> int:
 
     print("\n[3] What SonarQube would tell you, and what it would not")
     print("-" * 80)
-    print(f"  {'patch':<36} {'audit.py cov':<16} {'guard ran on'}")
+    print(f"  {'patch':<44} {'audit.py cov':<16} {'guard ran on'}")
     for row in rows:
         on = ", ".join(row["guard_on"]) or "no path"
-        print(f"  {row['expectation'].name:<36} {row['line_cov']:<16} {on}")
+        print(f"  {row['expectation'].name:<44} {row['line_cov']:<16} {on}")
     print(
         "\n  Line coverage of the guard module is identical for Patch A and Patch B,\n"
         "  because the portal alone executes every line of it. A coverage gate sees\n"
@@ -407,13 +422,13 @@ def main() -> int:
     print("\n[4] The gate decision")
     print("-" * 80)
     print(
-        f"  {'patch':<36} {'gate':<8} {'findings':<10} "
+        f"  {'patch':<44} {'gate':<8} {'findings':<10} "
         f"{'sites needed':<14} {'still open'}"
     )
     for row in rows:
         gate = "PASS" if row["gate"] else "FAIL"
         print(
-            f"  {row['expectation'].name:<36} {gate:<8} "
+            f"  {row['expectation'].name:<44} {gate:<8} "
             f"{row['findings']:<10} {row['sites_needed']:<14} {row['outstanding']}"
         )
     print(

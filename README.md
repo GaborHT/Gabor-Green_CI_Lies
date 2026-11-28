@@ -297,11 +297,18 @@ baseline (no patch)               green        FAIL     FAIL   FAIL    FAIL    1
 A  one guard on the shared path   green        PASS     PASS   PASS    PASS    1              0
 B  guard only in the portal       green        PASS     FAIL   FAIL    FAIL    3              2
 B' B + the two missing guards     green        PASS     PASS     PASS    PASS    3              0
+A' the guard, after the ledger    green        FAIL     FAIL   FAIL    FAIL    1              1
 ```
 
 `sites needed` matches the presentation's column of the same name: Patch A needs
 one guard, Patch B needs three. `still open` is what the gate reports today,
 because that is what a reviewer has to fix.
+
+The last row is the trap a plausible fix walks into. A' has the same one-line
+guard as A, on the same function — just below `ledger.record()`. Its tests are
+green, every path calls the guard and its coverage is identical to A. Only the
+ordering of the rule's action markers separates them, which is why the earliest
+marker is the ledger write and not the status line after it.
 
 Both candidate patches are green on `demo/project/tests`, which is the entire
 point: the leak exists only for questions those tests do not ask. The demo asks
@@ -354,7 +361,7 @@ hook/         the VS Code agent hook: `preToolUse` pause, `postToolUse` backstop
   tests/        hook contract tests (payload dialects, baseline, pause/allow)
 examples/     Patch A, B0, B, C from the experiment, plus Java and TypeScript
 experiments/  reproduce.py — the end-to-end demonstration and its assertions
-demo/         a runnable demo: refund service, demo rule, two patches, narration
+demo/         a runnable demo: refund service, demo rule, patches, narration
 docs/         ONBOARDING.md, PROJECT_OVERVIEW.md
 ```
 
