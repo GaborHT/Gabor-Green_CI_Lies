@@ -275,6 +275,42 @@ exits `2`; it never silently passes code. See `docs/ONBOARDING.md` to add one.
 
 ---
 
+## The demo: two green patches, one blocked
+
+`examples/` proves the engine works on fixtures. `demo/` is the version of the
+same story a reviewer can actually run: a small refund service, a rule about it,
+and two AI-generated patches that both pass the test suite.
+
+```bash
+uv run --project core python demo/reproduce.py   # narrated, exits non-zero on drift
+uv run --project core python demo/check_demo.py  # the single assertion CI enforces
+```
+
+The ticket is "a refund must reject payments nobody is accountable for". Patch A
+adds one guard to the shared refund path. Patch B deletes that path, copies the
+flow into the portal, the API and the batch job, and guards only the portal —
+because that is the one the ticket mentioned.
+
+```
+patch                             today's CI   portal   api    batch   gate    fix sites
+baseline (no patch)               green        FAIL     FAIL   FAIL    FAIL    1
+A  one guard on the shared path   green        PASS     PASS   PASS    PASS    0
+B  guard only in the portal       green        PASS     FAIL   FAIL    FAIL    2
+B' B + the two missing guards     green        PASS     PASS   PASS    PASS    0
+```
+
+Both candidate patches are green on `demo/project/tests`, which is the entire
+point: the leak exists only for questions those tests do not ask. The demo asks
+them, one entry point at a time (`demo/experiment`), and then shows that the rule
+did not need to be told which entry points exist.
+
+Note the baseline row too: three unprotected paths, **one** fix site. That is the
+whole argument for A over B, and it is a number the gate reports without being
+asked. See [demo/README.md](demo/README.md) for the one-command reproduction of
+any single cell in that table.
+
+---
+
 ## Where SonarQube fits
 
 SonarQube gives a baseline for coverage and duplication. That baseline is
@@ -304,6 +340,7 @@ hook/         the VS Code agent hook: `preToolUse` pause, `postToolUse` backstop
   tests/        hook contract tests (payload dialects, baseline, pause/allow)
 examples/     Patch A, B0, B, C from the experiment, plus Java and TypeScript
 experiments/  reproduce.py — the end-to-end demonstration and its assertions
+demo/         a runnable demo: refund service, demo rule, two patches, narration
 docs/         ONBOARDING.md, PROJECT_OVERVIEW.md
 ```
 

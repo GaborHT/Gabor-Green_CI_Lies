@@ -230,3 +230,27 @@ jobs:
         # Asserts that the gate still distinguishes one shared guard from three
         # copies. If this fails, the demonstration is out of sync with the engine.
         run: uv run --project core python experiments/reproduce.py
+
+  demo:
+    name: demo (green CI lies)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: core/uv.lock
+
+      - name: Demo project tests (today's CI, green for both patches)
+        run: uv run --project core pytest demo/project/tests -q
+
+      - name: Reproduce the demo (same tests, both patches)
+        # Exits non-zero when the observed decision table drifts from the one
+        # documented in demo/README.md.
+        run: uv run --project core python demo/reproduce.py
+
+      - name: The violating patch is blocked by the rule
+        # Deliberately separate from the narration above: if this job goes red,
+        # the name tells you which half broke.
+        run: uv run --project core python demo/check_demo.py

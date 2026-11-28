@@ -1,0 +1,12 @@
+diff --git a/src/refunds/core.py b/src/refunds/core.py
+index ea99c50..90e4702 100644
+--- a/src/refunds/core.py
++++ b/src/refunds/core.py
+@@ -16,6 +16,7 @@ from . import audit, ledger
+ 
+ def issue_refund(payment: dict) -> dict:
+     """Refund ``payment``: the one place in the service where money moves."""
++    audit.require_audit_actor(payment)
+     ledger.record(payment)
+     payment["status"] = "refunded"
+     audit.write_audit_log(payment, "refund.issued")

@@ -122,6 +122,22 @@ Patch B fails with two, and Patch C (a guard placed after the dispatch) fails
 even though its exception-based test passes. It exits non-zero if the observed
 result diverges, so it doubles as a regression test for the demonstration.
 
+## The runnable demo
+
+`experiments/` narrates the idea on fixtures. `demo/` is the same argument as a
+project a reviewer can open: a small refund service, a demo-specific rule, and
+two real patches that both pass `pytest`.
+
+```bash
+uv run --project core python demo/reproduce.py   # narrated table + evidence
+uv run --project core python demo/check_demo.py  # the one assertion CI enforces
+```
+
+Start at [demo/README.md](../demo/README.md). The short version: Patch A guards
+the shared refund path once; Patch B copies the flow into each entry point and
+guards only the portal. Both are green on `demo/project/tests`. The gate blocks
+B and names the two entry points whose tests cannot see the difference.
+
 ## Trying it on the example fixtures
 
 `examples/` holds inputs, not runnable apps: point the CLI at them. From the
