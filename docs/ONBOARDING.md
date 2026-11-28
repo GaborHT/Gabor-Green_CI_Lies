@@ -122,6 +122,23 @@ Patch B fails with two, and Patch C (a guard placed after the dispatch) fails
 even though its exception-based test passes. It exits non-zero if the observed
 result diverges, so it doubles as a regression test for the demonstration.
 
+## Trying it on the example fixtures
+
+`examples/` holds inputs, not runnable apps: point the CLI at them. From the
+repository root, `--project cli` keeps the command inside `cli/.venv`:
+
+```bash
+uv run --project cli greenci lint --path examples/minimal/good.py          # exit 0
+uv run --project cli greenci lint --path examples/minimal/bad.py           # exit 1
+uv run --project cli greenci lint --path examples/patch-a/src              # exit 0
+uv run --project cli greenci lint --path examples/patch-b/src              # exit 1, 2 fix sites
+uv run --project cli greenci lint --path examples/multilang                # exit 1, Java + TS
+```
+
+Exit `1` on a failing patch is the gate working, not a broken command. The full
+expected table, plus the `cd cli` variant, is in the root `README.md` under
+"Running the examples".
+
 ## Adding a rule
 
 1. Add an entry to a `*.yaml` file under `core/src/core/rules/`.

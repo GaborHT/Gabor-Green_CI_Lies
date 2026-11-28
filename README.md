@@ -100,6 +100,76 @@ test asserting it (`test_json_report_identical_across_runs`).
 
 ---
 
+## Running the examples
+
+The fixtures under `examples/` are inputs to the gate, not scripts you install.
+There are two ways to point the CLI at them.
+
+### From the repository root
+
+`uv run --project cli` runs the CLI inside `cli/.venv`, so this works from the
+root without activating anything:
+
+```bash
+# the two smallest fixtures: one clean file, one violation
+uv run --project cli greenci lint --path examples/minimal/good.py   # exit 0
+uv run --project cli greenci lint --path examples/minimal/bad.py    # exit 1
+
+# the four experiment patches
+uv run --project cli greenci lint --path examples/patch-a/src           # PASS
+uv run --project cli greenci lint --path examples/patch-b0-unguarded/src # FAIL, 3 fix sites
+uv run --project cli greenci lint --path examples/patch-b/src           # FAIL, 2 fix sites
+uv run --project cli greenci lint --path examples/patch-c-fake-fix/src  # FAIL, 1 fix site
+
+# the brace-tracked languages (heuristic confidence, not exact)
+uv run --project cli greenci lint --path examples/multilang             # FAIL, 4 fix sites
+```
+
+Add `--no-sync` to skip the lock check once everything is installed:
+`uv run --project cli --no-sync greenci ...`.
+
+### From inside `cli/`
+
+Paths are then relative to `cli/`, hence the `../`:
+
+```bash
+cd cli
+uv run greenci lint --path ../examples/patch-b/src
+```
+
+### What you should see
+
+| fixture | exit | result |
+| ------- | ---- | ------ |
+| `examples/minimal/good.py` | `0` | PASS — 3 units, no findings |
+| `examples/minimal/bad.py` | `1` | FAIL — 1 finding, 1 fix site |
+| `examples/patch-a/src` | `0` | PASS — one shared guard covers all entry points |
+| `examples/patch-b0-unguarded/src` | `1` | FAIL — 3 findings, 3 fix sites |
+| `examples/patch-b/src` | `1` | FAIL — 2 findings, 2 fix sites |
+| `examples/patch-c-fake-fix/src` | `1` | FAIL — 1 finding, the guard runs too late |
+| `examples/multilang` | `1` | FAIL — 4 findings across Java and TypeScript |
+
+Exit `1` is the expected outcome for a failing patch. That is the gate doing its
+job, not a broken command — CI is what turns `1` into a blocked merge.
+
+`examples/patch-*/src` are also imported by the behaviour tests in
+`core/tests/test_example_behaviour.py`, and the whole table is asserted by
+`experiments/reproduce.py`:
+
+```bash
+uv run --project core python experiments/reproduce.py
+```
+
+### Interactive exploration
+
+```bash
+cd cli
+uv run greenci explain --rule S001_SHIPPING_LABEL --path ../examples/patch-b/src
+uv run greenci lint --path ../examples/patch-b/src --format json > report.json
+```
+
+---
+
 ## Why this is deterministic
 
 | Input            | Recorded in                                |
