@@ -1,0 +1,56 @@
+# The "one edit, three dispatch paths" guard.
+#
+# Every dispatch entry point (portal, REST API, batch job) must go through a
+# shipping-label check before it releases an order. A patch that adds the check
+# to only one entry point passes functional CI but leaves the other paths
+# unprotected -- that is a Green CI Lie.
+#
+# The gate walks the call graph from every detected entry point to each
+# `dispatch` call and fails when a path reaches it without passing a guard.
+rules:
+  - id: S001_SHIPPING_LABEL
+    title: Dispatch must be guarded by a shipping-label check
+    kind: guard_reachability
+    severity: error
+    languages: [python, java, typescript, javascript, php]
+    # Glob patterns. They match the shared core ``dispatch`` *and* the
+    # per-entry-point copies (``portal_dispatch``, ``api_dispatch``,
+    # ``batch_dispatch``). A unit that merely delegates to another matched unit
+    # is collapsed into it, so one shared implementation is checked once.
+    target:
+      [
+        dispatch,
+        dispatchOrder,
+        dispatch_order,
+        release_order,
+        "*_dispatch",
+        "*Dispatch",
+        "*_dispatchOrder",
+        "*_dispatch_order",
+      ]
+    guards:
+      [
+        require_shipping_label,
+        requireShippingLabel,
+        ensure_shipping_label,
+        ensureShippingLabel,
+        assert_has_shipping_label,
+        assertHasShippingLabel,
+      ]
+    # The side effects that mean "the order left the building". The guard must
+    # run BEFORE the first of these, so a guard placed afterwards is a fake fix.
+    action_markers:
+      - 'order["status"] = "dispatched"'
+      - "order['status'] = 'dispatched'"
+      - 'status = "dispatched"'
+      - "order.status = DISPATCHED"
+      - "order.setStatus(DISPATCHED)"
+    max_depth: 6
+    message: "Order dispatched without verifying a shipping label exists."
+    remediation: >-
+      Call a shipping-label guard before dispatch inside the shared dispatch
+      path, or add the guard to every entry point that reaches this call.
+      Prefer one guard in the core library over three copies.
+    evidence_hint: >-
+      Trace each entry point (portal, API, batch) to the dispatch call and show
+      the path that reaches it without a guard hop.
