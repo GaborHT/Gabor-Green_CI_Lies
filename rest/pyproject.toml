@@ -1,13 +1,15 @@
 [project]
 name = "rest"
 version = "0.1.0"
-description = "Add your description here"
+description = "HTTP wrapper around the greenci linting engine"
 readme = "README.md"
 authors = [
     { name = "hydro63", email = "peter.hudak.63nn@gmail.com" }
 ]
 requires-python = ">=3.14.5"
-dependencies = []
+dependencies = [
+    "core",
+]
 
 [project.scripts]
 rest = "rest:main"
@@ -16,7 +18,20 @@ rest = "rest:main"
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.uv.build-backend]
+module-name = "rest"
+module-root = "src"
+
+[tool.uv.sources]
+# Same arrangement as `cli`: the engine is a sibling package with its own
+# pyproject and its own .venv, installed as an editable path dependency.
+core = { path = "../core", editable = true }
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
