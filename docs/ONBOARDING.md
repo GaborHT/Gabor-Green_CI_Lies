@@ -1,27 +1,34 @@
 # Running the CLI locally
 
-The gate is a plain Python package with one dependency (PyYAML). No network
-access is used at scan time, so a local result matches CI exactly.
+The project is three independent uv packages. `cli` wraps `core` (and `rest` is
+a skeleton that will wrap it the same way). Each has its own `pyproject.toml`
+and its own `.venv`, so syncing one never disturbs the others.
+
+The gate uses no network access at scan time, so a local result matches CI
+exactly.
 
 ## Install
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-python -m pip install -r requirements.txt
-python -m pip install -e .         # provides the `greenci` console script
+cd core && uv sync       # the engine (PyYAML is its only runtime dependency)
+cd ../cli && uv sync     # the console script; installs core from ../core
 ```
 
-`pip install -e .` reads the entry point from `pyproject.toml`
-(`[project.scripts] greenci = "greenci.cli:main"`), so the `greenci` command is
-available in your shell. `python -m greenci` works without installing.
+`uv sync` in `cli/` reads `[project.scripts] greenci = "cli:main"` from
+`cli/pyproject.toml` and creates `cli/.venv/`, so the `greenci` command is
+available through `uv run` in that directory. `uv run python -m cli` works too.
+
+There is deliberately no repository-root environment. If you find yourself
+needing one, something is importing across the package boundary that should go
+through `core`'s public API instead.
 
 ## First run
 
 ```bash
-greenci version            # CLI + engine + rule-set digest
-greenci list-rules         # every rule id, kind, severity and language
-greenci lint --path src/   # the gate itself
+cd cli
+uv run greenci version            # CLI + engine + rule-set digest
+uv run greenci list-rules         # every rule id, kind, severity and language
+uv run greenci lint --path ../core  # the gate itself
 ```
 
 Exit codes are the contract CI reads:
@@ -37,16 +44,18 @@ codebase.
 
 ## Everyday commands
 
+Run these from inside `cli/` (the `greenci` script lives in `cli/.venv`):
+
 ```bash
 # Fail on warnings too, and write a machine-readable report.
-greenci lint --path src/ --fail-on warning --format json --output greenci.json
+uv run greenci lint --path ../core --fail-on warning --format json --output greenci.json
 
 # Explain why one rule fired, with the trace and the reproduce command.
-greenci explain --rule S001_SHIPPING_LABEL --path src/
+uv run greenci explain --rule S001_SHIPPING_LABEL --path ../examples/patch-b/src
 
 # Treat handler-shaped functions as entry points when the call graph cannot
 # infer them (for example a framework that calls handlers by reflection).
-greenci lint --path src/ --entry-point 'handle*' --entry-point main
+uv run greenci lint --path ../core --entry-point 'handle*' --entry-point main
 ```
 
 ## Reading a finding
@@ -96,15 +105,16 @@ A decision is reproducible when three inputs match:
 3. the engine version (`greenci version`).
 
 ```bash
-greenci lint --path src/ --format json > run1.json
-greenci lint --path src/ --format json > run2.json
+cd cli
+uv run greenci lint --path ../core --format json > run1.json
+uv run greenci lint --path ../core --format json > run2.json
 diff run1.json run2.json          # must be empty
 ```
 
 ## Running the demonstration
 
 ```bash
-python experiments/reproduce.py
+uv run --project core python experiments/reproduce.py
 ```
 
 The script confirms the expected table: Patch A passes with one fix site,
@@ -114,9 +124,21 @@ result diverges, so it doubles as a regression test for the demonstration.
 
 ## Adding a rule
 
-1. Add an entry to a `*.yaml` file under `greenci/rules/`.
-2. Run `greenci list-rules` — a malformed rule raises `RuleError` and exits `2`
-   rather than silently passing code.
-3. Add a fixture under `tests/` that must fail, and one that must pass.
-4. Bump `ENGINE_VERSION` in `greenci/__init__.py` if detection semantics
+1. Add an entry to a `*.yaml` file under `core/src/core/rules/`.
+2. Run `uv run greenci list-rules` from `cli/` — a malformed rule raises
+   `RuleError` and exits `2` rather than silently passing code.
+3. Add a fixture under `core/tests/` that must fail, and one that must pass.
+4. Bump `ENGINE_VERSION` in `core/src/core/_meta.py` if detection semantics
    changed, so old and new findings are never compared as if identical.
+
+## Where does new code go?
+
+| you are adding                          | it belongs in                |
+| --------------------------------------- | ---------------------------- |
+| a rule kind, extractor, graph algorithm | `core/src/core/`             |
+| a flag, subcommand, output format       | `cli/src/cli/`               |
+| an HTTP route or request model          | `rest/src/rest/`             |
+
+The arrow only points one way. `core` must never import `cli` or `rest`, and if
+it needs to, the shared piece is missing from `core`'s public API.
+

@@ -3,7 +3,7 @@
 
 Run from the repository root:
 
-    python experiments/reproduce.py
+    uv run --project core python experiments/reproduce.py
 
 What it proves, deterministically:
 
@@ -33,11 +33,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+# The engine lives in the `core` package; the demonstration needs nothing else
+# from the project, so this runs without installing anything.
+sys.path.insert(0, str(ROOT / "core" / "src"))
 
-from greenci.engine import Engine  # noqa: E402
+from core.engine import Engine  # noqa: E402
 
 EXAMPLES = ROOT / "examples"
+BEHAVIOUR_TESTS = ROOT / "core" / "tests" / "test_example_behaviour.py"
 
 
 @dataclass(frozen=True)
@@ -87,9 +90,9 @@ EXPECTATIONS = (
 
 
 def run_functional_tests() -> tuple[int, str]:
-    """Run the fixture regression tests, exactly as CI would."""
+    """Run the fixture behaviour tests, exactly as CI would."""
     proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "tests", "-q", "--no-header"],
+        [sys.executable, "-m", "pytest", str(BEHAVIOUR_TESTS), "-q", "--no-header"],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -176,9 +179,12 @@ def main() -> int:
 
     print("\n[4] Reproduce any single patch")
     print("-" * 78)
-    print("    python -m greenci lint --path examples/patch-b/src")
-    print("    python -m greenci explain --rule S001_SHIPPING_LABEL --path examples/patch-b/src")
-    print("    python -m greenci lint --path examples/patch-b/src --format json")
+    print("    uv run --project cli greenci lint --path examples/patch-b/src")
+    print(
+        "    uv run --project cli greenci explain "
+        "--rule S001_SHIPPING_LABEL --path examples/patch-b/src"
+    )
+    print("    uv run --project cli greenci lint --path examples/patch-b/src --format json")
 
     print("\n" + "=" * 78)
     if mismatches:

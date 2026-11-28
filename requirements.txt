@@ -1,5 +1,0 @@
-# Runtime dependency: YAML rule loader only. No network access is ever required.
-PyYAML==6.0.3
-
-# Test-only dependency, pinned so CI runs the same assertions everywhere.
-pytest==9.0.3

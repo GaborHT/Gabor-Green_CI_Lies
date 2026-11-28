@@ -3,6 +3,10 @@ name: quality-gate
 # The single deterministic gate. Functional tests still run, but they are not
 # the merge criterion on their own -- a patch that passes tests yet violates a
 # structural rule must not be merged. That is the whole point of this job.
+#
+# The repository is three independent uv packages. Each one is synced and tested
+# from its own directory so a shared environment can never hide a missing
+# dependency or an accidental cross-package import.
 
 on:
   push:
@@ -12,44 +16,154 @@ on:
 permissions:
   contents: read
 
+env:
+  UV_PYTHON: "3.14.5"
+
 jobs:
-  greenci:
-    name: greenci lint
+  core:
+    name: core (engine)
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: core
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements.txt
+          enable-cache: true
+          cache-dependency-glob: core/uv.lock
 
-      - name: Install pinned dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-          python -m pip install -e .
+      - name: Sync the core environment
+        run: uv sync --locked
+
+      - name: Engine tests
+        run: uv run pytest -q
+
+  cli:
+    name: cli
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: cli/uv.lock
+
+      - name: Sync the cli environment
+        run: uv sync --locked
+
+      - name: CLI contract tests
+        run: uv run pytest -q
 
       - name: Print gate provenance
         # The engine version and rule digest are part of the decision. Logging
         # them makes a green run auditable.
-        run: python -m greenci version
-
-      - name: Functional tests
-        run: python -m pytest tests -q
+        run: uv run greenci version
 
       - name: Quality gate
         # Non-zero exit blocks the merge even when the tests above pass.
-        run: python -m greenci lint --path src/ --format sarif --output greenci.sarif
+        run: uv run greenci lint --path ../core/src --format sarif --output greenci.sarif
 
       - name: Upload SARIF to code scanning
         if: always()
         uses: github/codeql-action/upload-sarif@v3
         with:
-          sarif_file: greenci.sarif
+          sarif_file: cli/greenci.sarif
 
-      - name: Reproduce the Green CI Lies experiment
+  rest:
+    name: rest
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: rest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: rest/uv.lock
+
+      - name: Sync the rest environment
+        run: uv sync --locked
+
+      - name: REST tests
+        run: uv run pytest -q
+
+  packages:
+    name: packages stay independent
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "*/uv.lock"
+
+      - name: Every package syncs on its own
+        # Syncing in sequence is the check: if a package secretly relied on a
+        # shared or nested environment, this step would fail on a clean runner.
+        run: |
+          for pkg in core cli rest; do
+            echo "::group::uv sync $pkg"
+            (cd "$pkg" && uv sync --locked)
+            echo "::endgroup::"
+          done
+
+      - name: Each package owns exactly one .venv, none tracked
+        run: |
+          set -eu
+          for pkg in core cli rest; do
+            test -f "$pkg/.venv/pyvenv.cfg" || { echo "missing $pkg/.venv"; exit 1; }
+          done
+          if git ls-files --error-unmatch "*/.venv/*" >/dev/null 2>&1; then
+            echo "a .venv is tracked in git"
+            exit 1
+          fi
+
+      - name: The engine's environment contains no UI package
+        # Also asserted by core/tests/test_package_boundary.py; repeated here so
+        # the isolation check is visible in the package job's log.
+        run: |
+          set -eu
+          for name in cli rest; do
+            if ls core/.venv/lib/python*/site-packages | grep -qiE "^${name}(-|\.)"; then
+              echo "::error::${name} is installed in core/.venv"
+              exit 1
+            fi
+          done
+          echo "core environment is engine-only"
+
+      - name: Layout is src/<package>, never src/<package>/<package>
+        run: |
+          set -eu
+          for pkg in core cli rest; do
+            test -d "$pkg/src/$pkg" || { echo "missing $pkg/src/$pkg"; exit 1; }
+            test ! -d "$pkg/src/$pkg/$pkg" || { echo "nested $pkg/src/$pkg/$pkg"; exit 1; }
+          done
+          test ! -d greenci || { echo "stale greenci/ package at the root"; exit 1; }
+
+  experiment:
+    name: reproduce the experiment
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: core/uv.lock
+
+      - name: Fixture behaviour tests
+        run: uv run --project core pytest core/tests/test_example_behaviour.py -q
+
+      - name: Assert the expected decision table
         # Asserts that the gate still distinguishes one shared guard from three
         # copies. If this fails, the demonstration is out of sync with the engine.
-        run: python experiments/reproduce.py
+        run: uv run --project core python experiments/reproduce.py

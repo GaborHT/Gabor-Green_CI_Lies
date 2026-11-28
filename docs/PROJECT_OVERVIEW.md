@@ -95,19 +95,36 @@ degrades into a silent pass.
 
 ## Repository layout
 
+Three independent uv packages, each with its own `.venv`. Dependencies point one
+way only: `core` ← `cli`, `core` ← `rest`.
+
 ```
-greenci/
-  cli.py            argparse surface, exit codes, text/json/sarif renderers
-  engine.py         call graph + rule evaluation + fix-site accounting
-  languages.py      exact Python (ast) and heuristic brace-tracked extractors
-  rules.py          YAML loading, validation, rule-set digest
-  findings.py       Finding/Report model
-  rules/            declarative rules (shipping_label.yaml, structure.yaml)
+core/
+  src/core/
+    __init__.py     public surface: Engine, scan, Report, rules, versions
+    _meta.py        __version__, ENGINE_NAME, ENGINE_VERSION
+    engine.py       call graph + rule evaluation + fix-site accounting
+    languages.py    exact Python (ast) and heuristic brace-tracked extractors
+    rules.py        YAML loading, validation, rule-set digest
+    findings.py     Finding/Report model
+    rules/          declarative rules (shipping_label.yaml, structure.yaml)
+  tests/            engine, determinism, rule validation, fixture behaviour
+cli/
+  src/cli/
+    cli.py          argparse surface, exit codes, text/json/sarif renderers
+    __main__.py     `python -m cli`
+  tests/            CLI contract: exit codes, output formats, argument handling
+rest/
+  src/rest/         HTTP wrapper over core (skeleton)
+  tests/
 examples/           the four patches from the experiment + Java/TypeScript
 experiments/        reproduce.py — the end-to-end demonstration
-tests/              CLI contract, determinism, fix-site accounting, fixtures
 docs/               onboarding, this overview
 ```
+
+The split is what keeps the engine reusable: `core` imports neither `cli` nor
+`rest`, so the analysis can be tested, embedded or served without a command
+line. The renderers and the exit-code contract live with the CLI that owns them.
 
 ## Where coverage tools fit
 

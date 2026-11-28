@@ -1,6 +1,6 @@
 """Declarative rule loading and validation.
 
-Rules live in ``greenci/rules/*.yaml``. They are data, not code: a reviewer can
+Rules live in ``core/rules/*.yaml``. They are data, not code: a reviewer can
 read a rule, predict the finding and check the output by hand. Every rule file
 is validated on load so a typo fails loudly instead of silently passing code.
 """

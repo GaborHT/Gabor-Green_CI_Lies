@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from . import ENGINE_NAME, ENGINE_VERSION, __version__
+from ._meta import ENGINE_NAME, ENGINE_VERSION, __version__
 from .findings import Finding, Report, ScanMeta
 from .languages import (
     CallSite,

@@ -11,8 +11,8 @@ The gate is not a coverage report and not a style linter. It answers:
 > requirement lands?
 
 ```bash
-pip install -r requirements.txt && pip install -e .
-greenci lint --path src/
+cd cli && uv sync
+uv run greenci lint --path ../core/src
 ```
 
 Exit `0` = clean, `1` = rule violated, `2` = the gate itself could not run.
@@ -29,7 +29,7 @@ still release unlabelled orders. Functional tests pass, so CI is green.
 Run the whole experiment with one command:
 
 ```bash
-python experiments/reproduce.py
+uv run --project core python experiments/reproduce.py
 ```
 
 It runs the same behavioural tests against every patch, then asks the gate for a
@@ -60,7 +60,7 @@ unprotected paths with **one** fix site is a one-line change. Three paths with
 ### Relevant code, and the exact finding
 
 ```bash
-greenci lint --path examples/patch-b/src
+uv run --project cli greenci lint --path examples/patch-b/src
 ```
 
 ```
@@ -83,14 +83,14 @@ Compare with Patch A, where one guard in `dispatch()` protects portal, API and
 batch:
 
 ```bash
-greenci lint --path examples/patch-a/src
+uv run --project cli greenci lint --path examples/patch-a/src
 # result: PASS - 0 error(s), 0 warning(s), 0 info
 ```
 
 ### One command, same result
 
 ```bash
-greenci lint --path examples/patch-b/src --format json
+uv run --project cli greenci lint --path examples/patch-b/src --format json
 ```
 
 The JSON report carries `rules_digest`, the engine version and every file
@@ -121,6 +121,12 @@ reviewer knows how far to trust the line number — never the finding itself.
 
 ## Commands
 
+Run the CLI from its own package, so it uses `cli/.venv` and never the engine's:
+
+```bash
+cd cli && uv run greenci <command>
+```
+
 | command                                                  | purpose                                       |
 | -------------------------------------------------------- | --------------------------------------------- |
 | `greenci lint --path src/`                               | scan and fail on violations                   |
@@ -150,8 +156,8 @@ The two `GATE*` findings are emitted by the engine itself. A gate that cannot se
 must never report success, so an unparseable file or an empty source tree fails
 the run instead of passing quietly.
 
-Rules are YAML in `greenci/rules/`, validated on load. A malformed rule exits
-`2`; it never silently passes code. See `docs/ONBOARDING.md` to add one.
+Rules are YAML in `core/src/core/rules/`, validated on load. A malformed rule
+exits `2`; it never silently passes code. See `docs/ONBOARDING.md` to add one.
 
 ---
 
@@ -167,13 +173,38 @@ requires.
 
 ## Layout
 
+Three independent uv packages. Each has its own `pyproject.toml`, its own
+`.python-version` and its own `.venv`; nothing is installed twice and nothing is
+shared, so `uv sync` in one directory never changes another.
+
 ```
-greenci/      CLI, engine, language extractors, rule loader, rule files
+core/         the engine: analysis, language extractors, rule loader, rule YAML
+  src/core/     engine.py, findings.py, languages.py, rules.py, rules/*.yaml
+  tests/        engine, determinism, rule-validation and fixture behaviour tests
+cli/          the command line: argparse surface, exit codes, renderers
+  src/cli/      cli.py, __main__.py
+  tests/        CLI contract tests (exit codes, text/json/sarif output)
+rest/         the HTTP wrapper (skeleton, same shape as cli)
 examples/     Patch A, B0, B, C from the experiment, plus Java and TypeScript
 experiments/  reproduce.py — the end-to-end demonstration and its assertions
-tests/        CLI contract, determinism, fix-site accounting, fixture behaviour
 docs/         ONBOARDING.md, PROJECT_OVERVIEW.md
 ```
+
+The dependency direction is one-way: `cli` (and, as it grows, `rest`) depends on
+`core`, and `core` depends on neither. That is what keeps the engine testable and
+reusable without a UI.
+
+### Working on one package
+
+```bash
+cd core && uv sync && uv run pytest     # engine only
+cd cli  && uv sync && uv run pytest     # CLI only
+cd rest && uv sync && uv run pytest     # REST only
+```
+
+`cli` installs `core` from `../core` as an editable path dependency, so an
+engine edit is visible immediately without reinstalling — while each package
+keeps its own `.venv`.
 
 Further reading: `docs/PROJECT_OVERVIEW.md` (architecture and metric rationale),
 `docs/ONBOARDING.md` (install, commands, how to read a finding).

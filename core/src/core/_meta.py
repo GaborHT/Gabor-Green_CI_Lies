@@ -1,11 +1,10 @@
-"""greenci - a deterministic quality gate for AI-generated patches.
+"""Identity and version constants for the engine.
 
-Same code + same rules + same engine version  =>  same decision.
+Kept in a leaf module so :mod:`core.engine` can read them without importing the
+package ``__init__`` (which re-exports the engine).
 """
 
 from __future__ import annotations
-
-__all__ = ["__version__", "ENGINE_NAME", "ENGINE_VERSION"]
 
 __version__ = "0.1.0"
 

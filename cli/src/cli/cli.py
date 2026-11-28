@@ -18,10 +18,10 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
-from . import ENGINE_NAME, ENGINE_VERSION, __version__
-from .engine import Engine
-from .findings import Finding, Report
-from .rules import RULES_DIR, Rule, RuleError, load_rules, ruleset_digest
+from core import ENGINE_NAME, ENGINE_VERSION, __version__
+from core.engine import Engine
+from core.findings import Finding, Report
+from core.rules import RULES_DIR, Rule, RuleError, load_rules, ruleset_digest
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
