@@ -1,0 +1,28 @@
+# Structural rules keep one implementation of a business rule in one place.
+# Duplicated logic is the root cause of "which copy do I edit?" drift.
+rules:
+  - id: S002_SINGLE_DISPATCH_SOURCE
+    title: Dispatch logic must have a single source of truth
+    kind: single_source
+    severity: warning
+    languages: [python, java, typescript, javascript, php]
+    min_lines: 4
+    message: "Dispatch logic is duplicated; a future rule change will be missed in at least one copy."
+    remediation: >-
+      Extract the shared body into the core library and call it from each entry
+      point. Duplication is reported by fingerprint so the same code always
+      points at the same canonical definition.
+    evidence_hint: "Compare the fingerprints in the finding trace; identical bodies share a digest."
+
+  - id: S003_NO_DIRECT_DISPATCH_BYPASS
+    title: Entry points must not inline dispatch instead of calling the core library
+    kind: forbidden_call
+    severity: warning
+    languages: [python, java, typescript, javascript, php]
+    target: [dispatch_legacy, dispatchLegacy]
+    allow_in: [core, dispatch]
+    message: "Entry point bypasses the core dispatch library."
+    remediation: >-
+      Route the call through the core library so guards apply uniformly to
+      every entry point.
+    evidence_hint: "The call site is in a non-core unit; route it through the shared library."
