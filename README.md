@@ -318,10 +318,16 @@ single cell in that table.
 ## Where SonarQube fits
 
 SonarQube gives a baseline for coverage and duplication. That baseline is
-necessary and not sufficient, and the demo measures the gap instead of asserting
-it. Under the same test suite, Patch A and Patch B have **identical line coverage
-of the guard module** (11/19) — the portal alone touches every line of it. A
-coverage gate sees no difference between the two patches.
+necessary and not sufficient: coverage on Patch B is _high_, because all three
+copies execute. The gate adds the evidence coverage cannot — which paths reach the
+protected action without crossing the guard, and how many distinct places a fix
+requires.
+
+The demo measures that gap rather than asserting it. Under the same test suite,
+Patch A and Patch B have **identical line coverage of the guard module** (11/19)
+— the portal alone touches every line of it. Coverage counts lines executed, not
+entry points protected, so it cannot separate the two patches on the one axis
+that matters here.
 
 What differs is which entry points actually reach the guard: 3 of 3 for A, 1 of
 3 for B. The gate reports that, plus how many distinct places a fix requires.
