@@ -1,6 +1,6 @@
 # Running the CLI locally
 
-The project is three independent uv packages. `cli` and `rest` both wrap
+The project is four independent uv packages. `cli`, `rest` and `hook` all wrap
 `core`; each has its own `pyproject.toml` and its own `.venv`, so syncing one
 never disturbs the others.
 
@@ -145,32 +145,66 @@ CI catches a lie at push time. The same gate can run while an agent is still
 editing, so a violation never reaches a commit at all.
 
 `.github/hooks/greenci.json` registers three hooks that VS Code runs around the
-agent's file edits. All of them invoke `scripts/greenci_hook.py`:
+agent's file edits. All of them invoke the same two launchers:
 
 ```json
 {
+  "version": 1,
   "hooks": {
-    "PreToolUse": [
-      { "type": "command", "command": "python3 scripts/greenci_hook.py", "cwd": "<repo>", "timeout": 120 }
-    ],
-    "PostToolUse": [
-      { "type": "command", "command": "python3 scripts/greenci_hook.py", "cwd": "<repo>", "timeout": 120 }
-    ],
-    "SessionStart": [
-      { "type": "command", "command": "python3 scripts/greenci_hook.py", "cwd": "<repo>", "timeout": 30 }
+    "preToolUse": [
+      {
+        "type": "command",
+        "bash": "sh .github/hooks/greenci.sh",
+        "powershell": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .github/hooks/greenci.ps1",
+        "cwd": ".",
+        "timeoutSec": 120
+      }
     ]
   }
 }
 ```
 
-`<repo>` must be the **absolute** path to this repository, not `.` — see
-"Where the file has to live" below.
+`postToolUse` and `sessionStart` repeat that entry (with `timeoutSec` 120 and 30).
 
-Both casings work: VS Code maps `preToolUse` → `PreToolUse` and
-`postToolUse` → `PostToolUse` internally, and accepts `timeout` or `timeoutSec`.
-When a repo is opened as its own workspace folder, `.` and `cwd: "."` are fine.
-This repository is normally opened as a *subdirectory* of a parent workspace
-folder, which is why the committed config spells the path out.
+### Why a launcher instead of `uv run`
+
+The obvious command is `uv run --project hook python -m hook`, and it works — but
+only on a machine where `uv` is installed and on `PATH`. Both failure modes are
+bad, and one is unrecoverable:
+
+- If the command cannot start at all, `uv` is not installed and the hook simply
+  never runs. Silent, which is the worst kind of failure, but survivable.
+- If the command starts and *fails*, the harness treats a non-zero `preToolUse`
+  exit as **deny**. That denies **every tool call**, including `view`, `grep` and
+  anything else needed to fix the problem. There is no way to recover from inside
+  the session; the operator has to disable the manifest by hand.
+
+The committed `python3 scripts/greenci_hook.py` hit exactly that second case on
+Windows: `python3` resolves to the Microsoft Store *App Execution Alias* stub,
+which prints "Python was not found" and exits 9009. That locked every tool call.
+
+So the manifest runs a launcher instead, and the launcher is built to always exit
+`0`:
+
+| Situation | What happens |
+| --- | --- |
+| `uv sync` has been run | `hook/.venv` is used; the gate runs normally. |
+| No `.venv`, but a real Python on `PATH` | That interpreter is used. |
+| No interpreter at all | `{}` on stdout, a note on stderr, exit `0`: the edit is neither paused nor blocked. |
+| `pyyaml` missing | The gate cannot load its rules, so it reports that and allows the edit. |
+| `python3` is the Store alias | Rejected by path; the search continues. |
+
+`hook/src/hook/_bootstrap.py` does the work and is deliberately standard-library
+only and Python 3.9+ compatible. `.github/hooks/greenci.ps1` and
+`greenci.sh` only locate it. **Neither ever calls `python3`.**
+
+The trade-off is honest: when the environment is broken the gate does not run, and
+a note on stderr says so. CI is the non-negotiable gate; the hook is a convenience
+that must never be able to wedge the agent.
+
+`hook/.venv` should still exist for the gate to actually run. Run
+`cd hook && uv sync` once after cloning.
+
 
 ### Where the file has to live
 
@@ -178,19 +212,17 @@ folder, which is why the committed config spells the path out.
 the git repository root. When the folder and the repo are the same directory
 (the usual case) the two are identical and the distinction does not matter.
 
-They are not the same here. This repo lives at `hackathon/Gabor-Green_CI_Lies`,
-but the VS Code workspace folder is the parent `hackathon/`. So the hook config
-lives at `hackathon/.github/hooks/greenci.json`, and `cwd` is the repo's
-absolute path.
-
 Two consequences worth stating plainly, because both fail silently:
 
 - **A hook file outside the workspace folder is never loaded.** Not an error, not
   a warning — nothing runs, and a gate that never runs looks exactly like a gate
-  that keeps passing. Verify with the `SessionStart` banner before trusting it.
-- **`cwd` defaults to the workspace folder**, so a relative
-  `python3 scripts/greenci_hook.py` would not resolve when the repo sits below
-  it. Absolute `cwd` sidesteps that.
+  that keeps passing. Verify with the `sessionStart` banner before trusting it.
+- **`cwd` defaults to the workspace folder.** The launchers resolve their own
+  paths from their own location (`$MyInvocation.MyCommand.Path` in PowerShell,
+  `dirname "$0"` in `sh`), and `_bootstrap.py` walks up until it finds `core/`
+  and `cli/`. So they work whether the workspace folder is the repository or its
+  parent, which is why the committed config can use the portable `"cwd": "."`.
+
 
 Hooks are also collected **at session start**. Adding or editing a hook config
 does not affect the session you are already in; open a new chat to pick it up.
@@ -292,10 +324,13 @@ rm .greenci-hook-baseline.json
 
 ### The hook fails open
 
-If `greenci` cannot be imported, the scan times out (120s), or the payload is
-malformed, the hook exits `0` with a `systemMessage` instead of blocking. A
-broken hook must not wedge the agent loop — the CI job remains the
-non-negotiable gate.
+If `greenci` cannot be imported, the scan times out (110s), the payload is
+malformed, or no Python interpreter can be found, the hook exits `0` and emits
+either nothing or `{}` — the documented "no decision" response — instead of
+blocking. A broken hook must not wedge the agent loop: the CI job remains the
+non-negotiable gate. See "Why a launcher instead of `uv run`" above for what each
+degraded state reports.
+
 
 ### Enabling it
 
@@ -327,11 +362,16 @@ this is the one thing worth checking by hand. The `sessionStart` entry injects a
 line into the session that names the engine version and rule digest; if you do
 not see it at the start of a session, the hook is not loaded.
 
-You can also check the Hooks page (Chat view → `/hooks`), or run the script
-directly with a fixture:
+You can also check the Hooks page (Chat view → `/hooks`), or run the launcher
+directly with a fixture — this is the same command the manifest uses, so it needs
+no `uv`:
 
 ```bash
-echo '{"hook_event_name":"sessionStart"}' | python3 scripts/greenci_hook.py
+echo '{"hookEventName":"sessionStart"}' | sh .github/hooks/greenci.sh
+```
+
+```powershell
+'{"hookEventName":"sessionStart"}' | powershell.exe -NoProfile -ExecutionPolicy Bypass -File .github/hooks/greenci.ps1
 ```
 
 ### Proving it end-to-end, by hand
@@ -347,7 +387,7 @@ rm -f .greenci-hook-baseline.json
 
 # 1. Propose adding it. This is the payload the harness sends BEFORE a write,
 #    carrying the content the tool intends to put on disk.
-python3 - <<'PY' | python3 scripts/greenci_hook.py
+python3 - <<'PY' | sh .github/hooks/greenci.sh
 import json
 text = open("/tmp/returns.keep").read()
 print(json.dumps({"hookEventName": "preToolUse", "toolName": "create_file",
@@ -362,7 +402,7 @@ PY
 test -e "$BAD" && echo "hook wrote the file itself (bug)" || echo "not written (correct)"
 
 # 2. Offer the fixed version instead (guard before the status change).
-python3 - <<'PY' | python3 scripts/greenci_hook.py
+python3 - <<'PY' | sh .github/hooks/greenci.sh
 import json
 text = open("/tmp/returns.keep").read().replace(
     '    order["status"] = "dispatched"',

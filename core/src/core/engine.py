@@ -863,9 +863,13 @@ def _rel(path: Path, root: Path) -> str:
     if root.is_file():
         return path.name
     try:
-        return str(path.relative_to(root))
+        rel = path.relative_to(root)
     except ValueError:
-        return str(path)
+        return path.as_posix()
+    # Posix form, matching the keys the override map builds a few lines above.
+    # Mixing the two spellings makes the "already on disk" check miss on Windows,
+    # which scans the overridden file twice and reports its findings as new.
+    return rel.as_posix()
 
 
 def scan(

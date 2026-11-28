@@ -1,8 +1,9 @@
-"""Tests for the PostToolUse hook wrapper (``scripts/greenci_hook.py``).
+"""Tests for the agent hook package (``hook/src/hook/hook.py``).
 
 The hook is invoked by VS Code as a subprocess with a JSON payload on stdin, so
-these tests run it exactly that way. That keeps the contract honest: exit ``2``
-plus a ``decision: block`` body is what actually stops the agent.
+these tests run it exactly that way (``python -m hook``). That keeps the contract
+honest: exit ``2`` plus a ``decision: block`` body is what actually stops the
+agent.
 """
 
 from __future__ import annotations
@@ -14,8 +15,14 @@ from pathlib import Path
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[1]
-HOOK = REPO / "scripts" / "greenci_hook.py"
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _load_hook_module():
+    """Import the hook package so its helpers can be unit tested."""
+    from hook import hook as module
+
+    return module
 
 GUARDED = '''
 def require_shipping_label(order):
@@ -53,7 +60,7 @@ def project(tmp_path: Path) -> Path:
 
 def run_hook(payload: dict, cwd: Path | None = None) -> tuple[int, dict, str]:
     proc = subprocess.run(
-        [sys.executable, str(HOOK)],
+        [sys.executable, "-m", "hook"],
         input=json.dumps(payload),
         capture_output=True,
         text=True,
@@ -219,7 +226,7 @@ def test_non_write_tool_is_ignored(project):
 
 def test_malformed_payload_is_allowed(tmp_path):
     proc = subprocess.run(
-        [sys.executable, str(HOOK)],
+        [sys.executable, "-m", "hook"],
         input="not json at all",
         capture_output=True,
         text=True,
@@ -231,7 +238,7 @@ def test_malformed_payload_is_allowed(tmp_path):
 
 def test_empty_stdin_is_allowed():
     proc = subprocess.run(
-        [sys.executable, str(HOOK)],
+        [sys.executable, "-m", "hook"],
         input="",
         capture_output=True,
         text=True,
@@ -495,3 +502,237 @@ def test_pretooluse_accepts_camelcase_payload(project):
     assert code == 0, output
     assert body.get("permissionDecision") == "ask", output
     assert "S001_SHIPPING_LABEL" in body.get("permissionDecisionReason", "")
+
+
+def test_symlinked_workspace_path_is_still_gated(project, tmp_path):
+    """A workspace opened through a symlink must not silently disable the gate.
+
+    The harness reports paths exactly as the workspace was opened, which may be
+    a symlinked route to the checkout. Resolving the project root collapses the
+    symlink, so comparing the two spellings naively made every edit look
+    out-of-scope and the hook answered nothing at all.
+    """
+    link = tmp_path / "linked-proj"
+    try:
+        link.symlink_to(project, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+
+    through_link = link / "src" / "core.py"
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "create_file",
+        "tool_input": {"filePath": str(through_link), "content": FAKE_FIX},
+    }
+
+    code, body, output = run_hook(payload, cwd=project)
+
+    assert code == 0, output
+    assert body.get("permissionDecision") == "ask", output
+    assert "S001_SHIPPING_LABEL" in body.get("permissionDecisionReason", "")
+
+
+def test_is_relevant_tolerates_symlinked_spelling(project, tmp_path):
+    """``is_relevant`` must compare resolved forms, not just raw prefixes.
+
+    This is the narrower unit-level guard behind the end-to-end symlink test:
+    ``normalise`` already resolves paths, but ``is_relevant`` is public and is
+    also reached with roots discovered elsewhere, so it has to be robust on its
+    own rather than relying on callers to pre-resolve.
+    """
+    hook = _load_hook_module()
+    link = tmp_path / "linked"
+    try:
+        link.symlink_to(project, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+
+    unresolved = link / "src" / "core.py"
+
+    assert hook.is_relevant(unresolved, project) is True
+    assert hook.is_relevant(project / "src" / "core.py", link) is True
+    assert hook.is_relevant(tmp_path / "elsewhere.py", project) is False
+
+
+# --------------------------------------------------------------------------- #
+# Launcher
+#
+# The launcher is the only part of this package that runs on every tool call, and
+# it runs on machines this repository does not control. The harness treats a
+# non-zero ``preToolUse`` exit as *deny*, so every one of these tests is really
+# asserting the same invariant: **the launcher never fails closed**.
+# --------------------------------------------------------------------------- #
+
+BOOTSTRAP = REPO / "hook" / "src" / "hook" / "_bootstrap.py"
+
+
+def run_bootstrap(payload: dict, env: dict | None = None, cwd: Path | None = None):
+    return subprocess.run(
+        [sys.executable, str(BOOTSTRAP)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        cwd=str(cwd or REPO),
+        timeout=180,
+        env=env,
+    )
+
+
+def launch(payload: dict, cwd: Path | None = None):
+    """Run through the documented manifest command for this platform.
+
+    Going through ``powershell.exe -File`` rather than importing the wrapper is
+    deliberate: the manifest adds no ``PYTHONPATH`` of its own, so this is the
+    only way to prove the wrapper bootstraps the real package by itself.
+    """
+    if sys.platform == "win32":
+        command = [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(REPO / ".github" / "hooks" / "greenci.ps1"),
+        ]
+    else:
+        command = ["sh", str(REPO / ".github" / "hooks" / "greenci.sh")]
+
+    return subprocess.run(
+        command,
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        cwd=str(cwd or REPO),
+        timeout=180,
+    )
+
+
+def test_launcher_arms_the_gate_without_any_pythonpath():
+    """The manifest sets no environment, so the launcher must find the package."""
+    proc = launch({"hookEventName": "sessionStart"})
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    body = json.loads(proc.stdout)
+    assert "greenci quality gate is armed" in body["additionalContext"]
+
+
+def test_launcher_exits_zero_without_a_usable_interpreter(tmp_path, monkeypatch):
+    """A machine with no Python must skip the gate, not lock the agent out.
+
+    The launcher reads the real process environment (that is the whole point: it
+    inherits whatever the harness gives it), so the search is narrowed here by
+    patching ``PATH`` and by making the repository's own ``.venv`` unusable.
+    """
+    from hook import _bootstrap
+
+    root = _bootstrap.repo_root()
+    if sys.platform == "win32":
+        venv_python = root / "hook" / ".venv" / "Scripts" / "python.exe"
+    else:
+        venv_python = root / "hook" / ".venv" / "bin" / "python"
+    assert venv_python.is_file(), "run `uv sync` in hook/ before this test"
+
+    empty = tmp_path / "emptybin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+
+    original = _bootstrap._usable
+    monkeypatch.setattr(
+        _bootstrap,
+        "_usable",
+        lambda path: False if Path(path) == venv_python else original(path),
+    )
+
+    stdout, diagnostic = _bootstrap.run_hook(b'{"hookEventName":"preToolUse"}')
+
+    assert stdout == b""
+    assert "no usable Python interpreter" in diagnostic
+
+
+def test_launcher_emits_no_decision_when_it_cannot_run(monkeypatch):
+    """The outer contract: exit 0 and ``{}``, which the harness reads as "ask me".
+
+    Anything else—a traceback, a non-zero exit, empty stdout—is interpreted as a
+    denial, so this is the invariant that keeps a broken machine usable.
+    """
+    from hook import _bootstrap
+
+    monkeypatch.setattr(
+        _bootstrap,
+        "run_hook",
+        lambda payload: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    monkeypatch.setattr(sys, "stdin", type("S", (), {"buffer": type("B", (), {"read": staticmethod(lambda: b"")})()})())
+
+    captured = {}
+
+    class FakeOut:
+        buffer = type("B", (), {"write": staticmethod(lambda b: captured.setdefault("out", b)), "flush": staticmethod(lambda: None)})()
+
+    monkeypatch.setattr(sys, "stdout", FakeOut)
+
+    assert _bootstrap.main() == 0
+    assert captured["out"].strip() == b"{}"
+
+
+def test_launcher_rejects_the_windows_store_alias_stub(tmp_path):
+    """``python3`` on Windows is frequently a 0-byte alias that exits 9009.
+
+    Trusting it is what turned this hook into a total tool lockout, so a
+    WindowsApps entry must never be accepted as an interpreter.
+    """
+    from hook import _bootstrap
+
+    stub = tmp_path / "WindowsApps" / "python3.exe"
+    stub.parent.mkdir()
+    stub.write_bytes(b"")
+
+    assert _bootstrap._usable(str(stub)) is False
+
+
+def test_launcher_resolves_the_repo_root(tmp_path, monkeypatch):
+    """Root discovery walks up until ``core``+``cli`` are found.
+
+    Checked against a synthetic tree rather than by counting ``parents[N]``,
+    which would silently break if the package were ever nested differently.
+    """
+    from hook import _bootstrap
+
+    (tmp_path / "core").mkdir()
+    (tmp_path / "cli").mkdir()
+    module = tmp_path / "hook" / "src" / "hook" / "_bootstrap.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(_bootstrap, "__file__", str(module))
+
+    assert _bootstrap.repo_root() == tmp_path
+
+
+def test_launcher_forwards_a_block_decision_verbatim(project):
+    """A real verdict must survive the launcher untouched.
+
+    The baseline is seeded first so the edit is judged as *new*: the launcher has
+    to pass a blocking payload through byte for byte, because a hook that
+    swallowed it would look exactly like a clean edit.
+    """
+    target = project / "src" / "core.py"
+    edit(target, GUARDED)
+    run_hook(write_payload(target))  # seed the baseline
+
+    edit(target, FAKE_FIX)
+    proc = run_bootstrap(
+        {
+            "hookEventName": "postToolUse",
+            "toolName": "edit",
+            "toolArgs": {"filePath": str(target)},
+        },
+        cwd=project,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    body = json.loads(proc.stdout)
+    assert body.get("decision") == "block", proc.stdout
+    assert "S001_SHIPPING_LABEL" in (body.get("reason", "") + body.get("additionalContext", ""))
+

@@ -4,7 +4,8 @@
 		"preToolUse": [
 			{
 				"type": "command",
-				"command": "python3 scripts/greenci_hook.py",
+				"bash": "sh .github/hooks/greenci.sh",
+				"powershell": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .github/hooks/greenci.ps1",
 				"cwd": ".",
 				"timeoutSec": 120
 			}
@@ -12,7 +13,8 @@
 		"postToolUse": [
 			{
 				"type": "command",
-				"command": "python3 scripts/greenci_hook.py",
+				"bash": "sh .github/hooks/greenci.sh",
+				"powershell": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .github/hooks/greenci.ps1",
 				"cwd": ".",
 				"timeoutSec": 120
 			}
@@ -20,7 +22,8 @@
 		"sessionStart": [
 			{
 				"type": "command",
-				"command": "python3 scripts/greenci_hook.py",
+				"bash": "sh .github/hooks/greenci.sh",
+				"powershell": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .github/hooks/greenci.ps1",
 				"cwd": ".",
 				"timeoutSec": 30
 			}

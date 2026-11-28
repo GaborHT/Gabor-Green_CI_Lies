@@ -95,8 +95,8 @@ degrades into a silent pass.
 
 ## Repository layout
 
-Three independent uv packages, each with its own `.venv`. Dependencies point one
-way only: `core` ← `cli`, `core` ← `rest`.
+Four independent uv packages, each with its own `.venv`. Dependencies point one
+way only: `core` ← `cli`, `core` ← `rest`, `core` ← `hook`.
 
 ```
 core/
@@ -120,6 +120,12 @@ rest/
     app.py          HTTP request/response translation over the engine
     __main__.py     `python -m rest`
   tests/            HTTP contract: status codes, body shape, /health
+hook/
+  src/hook/
+    hook.py         the VS Code agent hook: payload dialects, baseline, verdicts
+    _bootstrap.py   stdlib-only launcher: finds an interpreter, always exits 0
+    __main__.py     `python -m hook`
+  tests/            hook contract: pause/allow, baseline deltas, both dialects
 examples/           the four patches from the experiment + Java/TypeScript
 experiments/        reproduce.py — the end-to-end demonstration
 docs/               onboarding, this overview
