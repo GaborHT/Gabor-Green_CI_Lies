@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,9 +27,11 @@ DEMO = ROOT / "demo"
 sys.path.insert(0, str(ROOT / "core" / "src"))
 
 from core.engine import Engine  # noqa: E402
+from core.rules import load_rules  # noqa: E402
 
 RULE_ID = "D001_AUDIT_LOG_BEFORE_REFUND"
-EXPECTED_SITES = 2
+EXPECTED_SITES_NEEDED = 3
+EXPECTED_OUTSTANDING = 2
 
 
 def run_tests(tree: Path) -> subprocess.CompletedProcess[str]:
@@ -62,10 +65,13 @@ def main() -> int:
         )
 
         tests = run_tests(tree)
-        report = Engine(rules_dir=DEMO / "rules").scan(tree / "src")
+        rule = load_rules(DEMO / "rules")[0]
+        report = Engine(rules=[rule]).scan(tree / "src")
+        structural = Engine(rules=[replace(rule, guards=("__unguarded__",))]).scan(tree / "src")
 
     findings = report.sorted_findings()
     sites = report.fix_sites()
+    sites_needed = structural.fix_sites()
     rules = sorted({f.rule_id for f in findings})
     tests_green = tests.returncode == 0
     summary = tests.stdout.strip().splitlines()[-1] if tests.stdout.strip() else "no output"
@@ -76,7 +82,8 @@ def main() -> int:
     print(f"findings           : {len(findings)}")
     for finding in findings:
         print(f"  - {finding.path}:{finding.line} {finding.unit}()")
-    print(f"fix sites required : {len(sites)}")
+    print(f"sites needed       : {len(sites_needed)} (three copies -- one per entry point)")
+    print(f"still unguarded    : {len(sites)}")
     for site in sites:
         print(f"  - {site}")
 
@@ -88,8 +95,14 @@ def main() -> int:
         )
     if rules != [RULE_ID]:
         problems.append(f"expected only {RULE_ID}, got {rules or 'no findings'}")
-    if len(sites) != EXPECTED_SITES:
-        problems.append(f"expected {EXPECTED_SITES} fix sites, got {len(sites)}")
+    if len(sites_needed) != EXPECTED_SITES_NEEDED:
+        problems.append(
+            f"expected {EXPECTED_SITES_NEEDED} sites needed, got {len(sites_needed)}"
+        )
+    if len(sites) != EXPECTED_OUTSTANDING:
+        problems.append(
+            f"expected {EXPECTED_OUTSTANDING} still-unguarded sites, got {len(sites)}"
+        )
 
     if problems:
         print("\nFAIL: the demo no longer demonstrates what it claims")

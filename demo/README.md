@@ -77,22 +77,29 @@ cd /tmp/refunds && git apply -p1 <REPO>/demo/patches/violating.patch
 ## The result
 
 ```
-patch                             today's CI   portal   api    batch   gate    fix sites
-baseline (no patch)               green        FAIL     FAIL   FAIL    FAIL    1
-A  one guard on the shared path   green        PASS     PASS   PASS    PASS    0
-B  guard only in the portal       green        PASS     FAIL   FAIL    FAIL    2
-B' B + the two missing guards     green        PASS     PASS   PASS    PASS    0
+patch                             today's CI   portal   api    batch   gate    sites needed   still open
+baseline (no patch)               green        FAIL     FAIL   FAIL    FAIL    1              1
+A  one guard on the shared path   green        PASS     PASS   PASS    PASS    1              0
+B  guard only in the portal       green        PASS     FAIL   FAIL    FAIL    3              2
+B' B + the two missing guards     green        PASS     PASS     PASS    PASS    3              0
 ```
+
+`sites needed` is the presentation's "sites needed for all to pass": how many
+places must be guarded for every path to pass. It is a property of the patch's
+shape and does not change when you guard one of them. `still open` is how many
+of those are unprotected *in this patch* — the number the gate prints, because
+that is what a reviewer has to fix.
 
 Read the Patch B row twice. Its functional tests are green — CI says the ticket
 is done. Its own channel is safe. And the API and batch still refund anyone,
 because the patch turned one guarded path into three unguarded ones and guarded
 one of them.
 
-The baseline row is the argument for Patch A: three unprotected paths, but
-**one** fix site, because all three share `issue_refund()`. Write the policy
-once. Patch B has as many fix sites as copies, and that number grows with every
-channel anyone adds.
+The baseline row is the argument for Patch A. Three unprotected paths, but
+`sites needed = 1`, because all three share `issue_refund()`: write the policy
+once. Patch B needs three, one per copy, and that number grows with every
+channel anyone adds — that is the maintainability cost the tests never charge
+for.
 
 ---
 
@@ -160,9 +167,23 @@ shape of new code.** A copy-pasted refund flow is not a behaviour regression —
 it is a maintainability regression, and it is exactly the kind that makes the
 next requirement land in three places instead of one.
 
-Coverage does not catch it either: both patches execute the guarded line, so
-both have the same coverage on `require_audit_actor`. What differs is the
-number of entry points that reach an unguarded one.
+Coverage does not catch it, and the demo measures this rather than asserting it.
+Section [3] of the run reports line coverage of the guard module under today's
+real test suite:
+
+```
+patch                                audit.py cov   guard ran on
+baseline (no patch)                  10/19          no path
+A  one guard on the shared path      11/19          portal, api, batch
+B  guard only in the portal          11/19          portal
+B' B + the two missing guards        11/19          portal, api, batch
+```
+
+Patch A and Patch B have **identical line coverage of the guard**. The portal
+alone touches every line of it, so a coverage threshold cannot tell them apart —
+that is the SonarQube baseline the brief mentions, and it is necessary but not
+sufficient. The right-hand column is the evidence coverage cannot give you: on
+Patch B the guard runs for one entry point out of three.
 
 `demo/experiment` shows the tests that *would* catch it — and the honest answer
 is that you would have to remember to write them for every new entry point,

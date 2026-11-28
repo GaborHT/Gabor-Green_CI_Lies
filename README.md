@@ -292,32 +292,40 @@ flow into the portal, the API and the batch job, and guards only the portal —
 because that is the one the ticket mentioned.
 
 ```
-patch                             today's CI   portal   api    batch   gate    fix sites
-baseline (no patch)               green        FAIL     FAIL   FAIL    FAIL    1
-A  one guard on the shared path   green        PASS     PASS   PASS    PASS    0
-B  guard only in the portal       green        PASS     FAIL   FAIL    FAIL    2
-B' B + the two missing guards     green        PASS     PASS   PASS    PASS    0
+patch                             today's CI   portal   api    batch   gate    sites needed   still open
+baseline (no patch)               green        FAIL     FAIL   FAIL    FAIL    1              1
+A  one guard on the shared path   green        PASS     PASS   PASS    PASS    1              0
+B  guard only in the portal       green        PASS     FAIL   FAIL    FAIL    3              2
+B' B + the two missing guards     green        PASS     PASS     PASS    PASS    3              0
 ```
+
+`sites needed` matches the presentation's column of the same name: Patch A needs
+one guard, Patch B needs three. `still open` is what the gate reports today,
+because that is what a reviewer has to fix.
 
 Both candidate patches are green on `demo/project/tests`, which is the entire
 point: the leak exists only for questions those tests do not ask. The demo asks
 them, one entry point at a time (`demo/experiment`), and then shows that the rule
 did not need to be told which entry points exist.
 
-Note the baseline row too: three unprotected paths, **one** fix site. That is the
-whole argument for A over B, and it is a number the gate reports without being
-asked. See [demo/README.md](demo/README.md) for the one-command reproduction of
-any single cell in that table.
+Note the baseline row too: three unprotected paths but `sites needed = 1`. That
+is the whole argument for A over B, and the gate reports it without being asked.
+See [demo/README.md](demo/README.md) for the one-command reproduction of any
+single cell in that table.
 
 ---
 
 ## Where SonarQube fits
 
 SonarQube gives a baseline for coverage and duplication. That baseline is
-necessary and not sufficient: coverage on Patch B is _high_, because all three
-copies execute. The gate adds the evidence coverage cannot — which paths reach the
-protected action without crossing the guard, and how many distinct places a fix
-requires.
+necessary and not sufficient, and the demo measures the gap instead of asserting
+it. Under the same test suite, Patch A and Patch B have **identical line coverage
+of the guard module** (11/19) — the portal alone touches every line of it. A
+coverage gate sees no difference between the two patches.
+
+What differs is which entry points actually reach the guard: 3 of 3 for A, 1 of
+3 for B. The gate reports that, plus how many distinct places a fix requires.
+Run `uv run --project core python demo/reproduce.py` and read section [3].
 
 ---
 
