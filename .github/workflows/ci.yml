@@ -1,0 +1,55 @@
+name: quality-gate
+
+# The single deterministic gate. Functional tests still run, but they are not
+# the merge criterion on their own -- a patch that passes tests yet violates a
+# structural rule must not be merged. That is the whole point of this job.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  greenci:
+    name: greenci lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install -e .
+
+      - name: Print gate provenance
+        # The engine version and rule digest are part of the decision. Logging
+        # them makes a green run auditable.
+        run: python -m greenci version
+
+      - name: Functional tests
+        run: python -m pytest tests -q
+
+      - name: Quality gate
+        # Non-zero exit blocks the merge even when the tests above pass.
+        run: python -m greenci lint --path src/ --format sarif --output greenci.sarif
+
+      - name: Upload SARIF to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: greenci.sarif
+
+      - name: Reproduce the Green CI Lies experiment
+        # Asserts that the gate still distinguishes one shared guard from three
+        # copies. If this fails, the demonstration is out of sync with the engine.
+        run: python experiments/reproduce.py
