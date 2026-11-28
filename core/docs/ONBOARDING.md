@@ -8,16 +8,15 @@ nothing here imports from (or affects) the `cli` and `rest` packages.
 
 ## Install
 
-The prototype lives inside the `core` package as the `core.greenci` subpackage.
-Work from the `core/` directory; `uv` provides the interpreter and the editable
-install.
+The gate lives inside the `core` package as the `core.greenci` subpackage.
+`cli`, `core` and `rest` form one uv workspace, so a single sync at the
+repository root installs every member (including PyYAML) into one `.venv`:
 
 ```bash
-cd core
-uv sync                       # creates .venv and installs core + PyYAML
+uv sync                       # from the repository root
 ```
 
-`pyproject.toml` declares two entry points:
+`core/pyproject.toml` declares two entry points:
 
 ```toml
 [project.scripts]
@@ -25,8 +24,9 @@ core    = "core:main"
 greenci = "core.greenci.cli:main"
 ```
 
-Both are available through `uv run` (`uv run greenci ...`, `uv run core`).
-`uv run python -m core.greenci ...` works with no console script at all.
+Both are available through `uv run` (`uv run greenci ...`, `uv run core`) from
+anywhere in the workspace. `uv run python -m core.greenci ...` works with no
+console script at all.
 
 ## First run
 
