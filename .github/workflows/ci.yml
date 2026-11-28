@@ -43,6 +43,12 @@ jobs:
   cli:
     name: cli
     runs-on: ubuntu-24.04
+    # `upload-sarif` writes alerts through the code-scanning API; without this
+    # the upload fails with "Resource not accessible by integration". Granted
+    # here rather than workflow-wide so the other jobs stay read-only.
+    permissions:
+      contents: read
+      security-events: write
     defaults:
       run:
         working-directory: cli
@@ -79,14 +85,17 @@ jobs:
 
       - name: Quality gate evidence (SARIF)
         # Uploaded as evidence even when the gate above fails, so a reviewer
-        # can open the finding in the code-scanning UI.
+        # can open the finding in the code-scanning UI. The repo root is the
+        # scan root so the SARIF artifact URIs match paths in the repository.
         if: always()
         continue-on-error: true
-        run: uv run greenci lint --path ../core/src --format sarif --output greenci.sarif
+        run: uv run greenci lint --path .. --include core/src --include cli/src --include rest/src --format sarif --output greenci.sarif
 
       - name: Upload SARIF to code scanning
-        if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        # Skipped on fork PRs: their `GITHUB_TOKEN` is read-only, so the upload
+        # cannot succeed and would only turn the job red.
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: cli/greenci.sarif
 
