@@ -118,8 +118,13 @@ non-zero if anything drifts from the table above.
 The single assertion CI enforces separately:
 
 ```bash
-uv run --project core python demo/check_demo.py
+uv run --project cli python demo/check_demo.py
 ```
+
+It needs the `cli` project (not `core`) because its last check runs the command
+a reviewer actually types -- `greenci lint` -- against both patches and asserts
+the exit codes: **1** for the violating one, **0** for the good one. Testing
+only the engine would leave the engine-to-CLI seam unverified.
 
 ---
 

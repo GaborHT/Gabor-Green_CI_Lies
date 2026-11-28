@@ -130,7 +130,7 @@ two real patches that both pass `pytest`.
 
 ```bash
 uv run --project core python demo/reproduce.py   # narrated table + evidence
-uv run --project core python demo/check_demo.py  # the one assertion CI enforces
+uv run --project cli python demo/check_demo.py   # the one assertion CI enforces
 ```
 
 Start at [demo/README.md](../demo/README.md). The short version: Patch A guards

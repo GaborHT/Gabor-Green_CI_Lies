@@ -283,7 +283,7 @@ and two AI-generated patches that both pass the test suite.
 
 ```bash
 uv run --project core python demo/reproduce.py   # narrated, exits non-zero on drift
-uv run --project core python demo/check_demo.py  # the single assertion CI enforces
+uv run --project cli python demo/check_demo.py   # the single assertion CI enforces
 ```
 
 The ticket is "a refund must reject payments nobody is accountable for". Patch A

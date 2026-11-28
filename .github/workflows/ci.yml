@@ -252,5 +252,7 @@ jobs:
 
       - name: The violating patch is blocked by the rule
         # Deliberately separate from the narration above: if this job goes red,
-        # the name tells you which half broke.
-        run: uv run --project core python demo/check_demo.py
+        # the name tells you which half broke. It also runs the shipped command
+        # (`greenci lint`) against both patches, so a broken engine/CLI seam
+        # cannot pass while the library call underneath still works.
+        run: uv run --project cli python demo/check_demo.py
