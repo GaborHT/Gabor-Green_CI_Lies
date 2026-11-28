@@ -212,6 +212,41 @@ Useful flags: `--fail-on {info,warning,error}`, `--include PREFIX`,
 
 ---
 
+## Running inside the coding loop
+
+CI catches a lie at push time. The same gate also runs while an AI agent is
+still editing: `.github/hooks/greenci.json` registers VS Code hooks that invoke
+`scripts/greenci_hook.py` and stop a bad edit before it lands.
+
+The `preToolUse` entry is the real gate. When an edit would introduce a new
+violation, the hook returns `permissionDecision: "ask"` — the write is **paused**,
+the rule ID, location, fix site and offending lines are shown, and you choose
+whether to allow it or send it back to be fixed. A clean edit gets no verdict and
+proceeds untouched.
+
+Nothing to install — repository hooks load automatically in a trusted
+workspace. A `sessionStart` entry injects the engine version and rule digest
+into the session, so a hook that failed to load is visible instead of being
+mistaken for a hook that keeps passing.
+
+The scope split is deliberate. **The changed file decides whether to run** (a
+docs or fixture edit must not spawn a scan); **the whole project decides the
+verdict**, because `S001` is a reachability property — a guard deleted in
+`core.py` is only visible when the entry point in `api.py` is analysed too.
+
+Two properties keep the pause honest. The verdict compares the **proposed** file
+against the tree that is currently on disk, so asking is stateless — a denied
+edit writes nothing, and the next identical attempt pauses again instead of being
+quietly treated as pre-existing. And only *new* violations pause: a file that was
+already broken does not re-prompt on every touch.
+
+`postToolUse` stays as a backstop for edits the pause cannot judge — a
+search/replace fragment carries no complete file to analyse — and fails open (a
+broken hook must not wedge the agent). The CI job remains the non-negotiable
+gate. Details in `docs/ONBOARDING.md`.
+
+---
+
 ## Rules
 
 | id                               | kind                 | severity | question                                                     |
@@ -257,6 +292,8 @@ cli/          the command line: argparse surface, exit codes, renderers
 rest/         the HTTP wrapper: `POST /lint`, `GET /health`, same report schema
 examples/     Patch A, B0, B, C from the experiment, plus Java and TypeScript
 experiments/  reproduce.py — the end-to-end demonstration and its assertions
+scripts/      greenci_hook.py — the VS Code agent hook (pause + post-write backstop)
+tests/        hook contract tests (payload dialects, baseline, pause/allow)
 docs/         ONBOARDING.md, PROJECT_OVERVIEW.md
 ```
 
@@ -278,6 +315,11 @@ curl -s localhost:8000/lint -H 'Content-Type: application/json' \
 `POST /lint` returns the identical `greenci.report/1` document as
 `--format json`, with `200` for clean, `422` for findings and `400` when the gate
 cannot run. See [rest/README.md](rest/README.md).
+
+The hook manifest lives at `.github/hooks/greenci.json` — see
+"Running inside the coding loop" below and `docs/ONBOARDING.md` for where the
+file is actually discovered from, which is the workspace folder rather than the
+repository root.
 
 ### Working on one package
 

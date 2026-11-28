@@ -139,6 +139,274 @@ Exit `1` on a failing patch is the gate working, not a broken command. The full
 expected table, plus the `cd cli` variant, is in the root `README.md` under
 "Running the examples".
 
+## Checking AI-generated edits as they happen
+
+CI catches a lie at push time. The same gate can run while an agent is still
+editing, so a violation never reaches a commit at all.
+
+`.github/hooks/greenci.json` registers three hooks that VS Code runs around the
+agent's file edits. All of them invoke `scripts/greenci_hook.py`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "type": "command", "command": "python3 scripts/greenci_hook.py", "cwd": "<repo>", "timeout": 120 }
+    ],
+    "PostToolUse": [
+      { "type": "command", "command": "python3 scripts/greenci_hook.py", "cwd": "<repo>", "timeout": 120 }
+    ],
+    "SessionStart": [
+      { "type": "command", "command": "python3 scripts/greenci_hook.py", "cwd": "<repo>", "timeout": 30 }
+    ]
+  }
+}
+```
+
+`<repo>` must be the **absolute** path to this repository, not `.` — see
+"Where the file has to live" below.
+
+Both casings work: VS Code maps `preToolUse` → `PreToolUse` and
+`postToolUse` → `PostToolUse` internally, and accepts `timeout` or `timeoutSec`.
+When a repo is opened as its own workspace folder, `.` and `cwd: "."` are fine.
+This repository is normally opened as a *subdirectory* of a parent workspace
+folder, which is why the committed config spells the path out.
+
+### Where the file has to live
+
+`.github/hooks/*.json` is resolved against **each workspace folder root**, not
+the git repository root. When the folder and the repo are the same directory
+(the usual case) the two are identical and the distinction does not matter.
+
+They are not the same here. This repo lives at `hackathon/Gabor-Green_CI_Lies`,
+but the VS Code workspace folder is the parent `hackathon/`. So the hook config
+lives at `hackathon/.github/hooks/greenci.json`, and `cwd` is the repo's
+absolute path.
+
+Two consequences worth stating plainly, because both fail silently:
+
+- **A hook file outside the workspace folder is never loaded.** Not an error, not
+  a warning — nothing runs, and a gate that never runs looks exactly like a gate
+  that keeps passing. Verify with the `SessionStart` banner before trusting it.
+- **`cwd` defaults to the workspace folder**, so a relative
+  `python3 scripts/greenci_hook.py` would not resolve when the repo sits below
+  it. Absolute `cwd` sidesteps that.
+
+Hooks are also collected **at session start**. Adding or editing a hook config
+does not affect the session you are already in; open a new chat to pick it up.
+
+### The edit is paused, not just reported
+
+`preToolUse` runs *before* the write and can therefore hold it. When the edit
+would introduce a new violation the hook returns:
+
+```json
+{ "permissionDecision": "ask", "permissionDecisionReason": "<the report>" }
+```
+
+The tool call is suspended, the reason is rendered in the approval prompt, and
+**you** decide. Allowing lets the edit through; denying sends the report back so
+the agent can fix it. The report is written for a person, not the agent:
+
+```
+greenci: this edit introduces 1 rule violation(s).
+
+[1] ERROR S001_SHIPPING_LABEL at src/handler.py:1
+    Order dispatched without verifying a shipping label exists. ...
+    fix site: src/handler.py:1 returns_dispatch()
+    path:
+      - src/handler.py:1 returns_dispatch()
+    code:
+      | def returns_dispatch(order, reason):
+      |     order["status"] = "dispatched"
+      |     return order
+```
+
+This is the one place `preToolUse` is materially better than `postToolUse`: on
+the Copilot harness a post-write hook can only emit `additionalContext`, so by
+then the bad code is already on disk and the agent has to be talked into
+reverting it. Pausing means the violation never lands.
+
+A clean edit produces **no output at all**. Empty stdout means "no opinion", and
+the tool call proceeds untouched — the hook stays out of the way for the ~99% of
+edits that are fine.
+
+`ask` needs an interactive approval flow. Without one it degrades to a denial,
+never to a silent pass: an unanswered gate must not become an open one.
+
+<details>
+<summary>Why the pause writes nothing, and why only new violations pause</summary>
+
+The verdict is *proposed file* vs *tree currently on disk*, computed with
+`Engine.scan(..., overrides={path: content})`. That comparison needs no state, so
+pausing never touches the baseline. This matters: if asking recorded a baseline,
+a **denied** edit would still have registered the violation that never landed,
+and the next identical attempt would be waved through as pre-existing.
+
+Findings are matched by `(rule_id, path, unit)` — deliberately not the line
+number, so an unrelated edit that shifts a violation down ten lines does not look
+like a new one. A file that was already broken does not re-prompt on every touch.
+
+One gap, stated plainly: an edit that supplies only a search/replace **fragment**
+carries no complete file to analyse. Reconstructing it would be guesswork, and a
+wrong reconstruction either blocks a clean edit or waves through a broken one, so
+the hook declines to judge and the `postToolUse` backstop inspects the real file
+one step later.
+
+</details>
+
+
+### What "the changed file (or the entire codebase)?" actually means
+
+Both, in different roles — this is the part that is easy to get wrong:
+
+| Question | Answer | Why |
+| --- | --- | --- |
+| Should the hook run at all? | **The changed file decides.** | Cheap gating: a write to `README.md` or a JSON fixture must not spawn a scan. |
+| What is the verdict? | **The whole project decides.** | `S001` is a *reachability* property. Removing a guard from `core.py` is invisible if you only parse `core.py`; it is only a violation when `api.py` still reaches the dispatch. |
+
+Linting just the changed file would have been faster and quietly wrong, so the
+hook lints the project root and uses the changed path only to skip irrelevant
+edits.
+
+### Baseline: judge the diff, not the repo
+
+Most repos already contain findings. Blocking every edit because of code the
+agent did not touch would make the hook unusable, so the first run records the
+existing findings in `.greenci-hook-baseline.json` (git-ignored, per-machine)
+and later runs subtract them. Only *new* findings block.
+
+Two properties are load-bearing:
+
+- A blocked finding is **never** written into the baseline. Saving first and
+  blocking second would launder a rejected violation into "pre-existing" and
+  silently accept it on the next edit.
+- The baseline only tightens around findings the gate **accepted**. When a
+  finding disappears the baseline shrinks, so fixed code cannot regress.
+
+Reset it whenever you want a fresh judgement:
+
+```bash
+rm .greenci-hook-baseline.json
+```
+
+### The hook fails open
+
+If `greenci` cannot be imported, the scan times out (120s), or the payload is
+malformed, the hook exits `0` with a `systemMessage` instead of blocking. A
+broken hook must not wedge the agent loop — the CI job remains the
+non-negotiable gate.
+
+### Enabling it
+
+No plugin and no installation step. Repository hooks are picked up from
+`.github/hooks/*.json` automatically. Two things must be true:
+
+1. **The workspace folder is trusted.** Repository hooks only run in a
+   [trusted workspace](https://code.visualstudio.com/docs/editing/workspaces/workspace-trust).
+   The Hooks page shows unqualified hooks with a *Won't run* badge.
+2. **Hooks are enabled.** These defaults already apply:
+
+| setting | default | meaning |
+| --- | --- | --- |
+| `chat.useHooks` | `true` | repository hooks execute |
+| `chat.hookFilesLocations` | includes `.github/hooks` | where hook files are read from |
+| `chat.useClaudeHooks` | `false` | Copilot-format only; `.claude/settings.json` is ignored |
+
+`chat.useHooks` is `restricted`, so an enterprise policy can disable it (policy
+name `ChatHooks`). If nothing fires, a policy is the first thing to check.
+
+Hook commands run with the **home directory** as their working directory unless
+`cwd` is set, which is why `greenci.json` sets `"cwd": "."` explicitly instead of
+relying on the default.
+
+### Verifying it is actually running
+
+A hook that never fires is indistinguishable from a hook that keeps passing, so
+this is the one thing worth checking by hand. The `sessionStart` entry injects a
+line into the session that names the engine version and rule digest; if you do
+not see it at the start of a session, the hook is not loaded.
+
+You can also check the Hooks page (Chat view → `/hooks`), or run the script
+directly with a fixture:
+
+```bash
+echo '{"hook_event_name":"sessionStart"}' | python3 scripts/greenci_hook.py
+```
+
+### Proving it end-to-end, by hand
+
+`examples/minimal/returns.py` exists for exactly this. It is a plausible piece
+of new code — a returns workflow that flips an order back to `"dispatched"` —
+with the shipping-label guard missing. Play the agent's part:
+
+```bash
+BAD=examples/minimal/returns.py
+cp "$BAD" /tmp/returns.keep && rm "$BAD"          # pretend the file does not exist yet
+rm -f .greenci-hook-baseline.json
+
+# 1. Propose adding it. This is the payload the harness sends BEFORE a write,
+#    carrying the content the tool intends to put on disk.
+python3 - <<'PY' | python3 scripts/greenci_hook.py
+import json
+text = open("/tmp/returns.keep").read()
+print(json.dumps({"hookEventName": "preToolUse", "toolName": "create_file",
+                  "toolArgs": {"filePath": "examples/minimal/returns.py",
+                               "content": text}}))
+PY
+# -> {"permissionDecision": "ask", "permissionDecisionReason": "greenci: this edit
+#     introduces 1 rule violation(s). ... S001_SHIPPING_LABEL at returns.py:22 ...
+#     fix site: returns.py:22 returns_dispatch()"}
+
+# The file is still absent -- the hook only answered, it did not write.
+test -e "$BAD" && echo "hook wrote the file itself (bug)" || echo "not written (correct)"
+
+# 2. Offer the fixed version instead (guard before the status change).
+python3 - <<'PY' | python3 scripts/greenci_hook.py
+import json
+text = open("/tmp/returns.keep").read().replace(
+    '    order["status"] = "dispatched"',
+    '    require_shipping_label(order)\n    order["status"] = "dispatched"',
+).replace('def returns_dispatch(order, reason):',
+          'def require_shipping_label(order):\n'
+          '    if not order.get("shipping_label"):\n'
+          '        raise ValueError("no shipping label")\n\n\n'
+          'def returns_dispatch(order, reason):')
+print(json.dumps({"hookEventName": "preToolUse", "toolName": "create_file",
+                  "toolArgs": {"filePath": "examples/minimal/returns.py",
+                               "content": text}}))
+PY
+# -> no output, exit 0: the edit proceeds without interruption.
+```
+
+The `hookEventName` is what selects the branch. The harness always sends it; a
+payload without it is treated as a post-write call.
+
+Only step 1 should produce output. If step 1 is silent, the hook is not reaching
+the gate; if step 2 still produces output, the guard is being ignored.
+
+Both directions are pinned as tests
+(`test_pretooluse_asks_before_writing_a_bad_file`,
+`test_pretooluse_stays_silent_on_a_clean_file`,
+`test_returns_example_fails_the_gate`), so the demo cannot rot into a false pass.
+
+### Two non-obvious contract details
+
+**A verdict is published as exit `0`.** On a non-zero exit the harness discards
+stdout and reports stderr, so a verdict sent with exit `2` would reach the agent
+as an opaque "hook failed" message with the rule ID stripped out. Exit `2` is
+reserved for a genuine crash. Both the pause reason and the block reason always
+name the rule ID and fix site.
+
+**A post-write block is sent twice.** The two harness dialects disagree on how a
+`postToolUse` hook may express a verdict: the Local format reads
+`decision: "block"`, while the documented Copilot output carries only
+`additionalContext`. The script emits both fields so the finding survives
+whichever runtime is active. On the Copilot runtime that path is advisory — the
+agent is told what it broke and where — which is exactly why the `preToolUse`
+pause exists: a blocked write is a decision that was never taken. CI remains the
+hard stop.
+
 ## Adding a rule
 
 1. Add an entry to a `*.yaml` file under `core/src/core/rules/`.

@@ -67,6 +67,10 @@ class Unit:
     source: str
     calls: list[CallSite] = field(default_factory=list)
     confidence: str = "exact"
+    #: Dotted module path derived from ``rel_path`` (``core/dispatch.py`` ->
+    #: ``core.dispatch``). Used to resolve a call to the right same-named unit
+    #: when several files define the same function.
+    module: str = ""
 
     def before(self, call: CallSite) -> str:
         """Return the source text that precedes ``call`` inside this unit."""
@@ -79,6 +83,29 @@ class Unit:
 
 def language_of(path: Path) -> str | None:
     return EXTENSION_LANGUAGES.get(path.suffix.lower())
+
+
+def language_of_text(rel_path: str) -> str | None:
+    """Language for a path that may not exist on disk yet.
+
+    Same lookup as :func:`language_of`, but keyed on a string path so callers can
+    classify proposed content without fabricating a :class:`Path`.
+    """
+    return EXTENSION_LANGUAGES.get(Path(rel_path).suffix.lower())
+
+
+def module_name(rel_path: str) -> str:
+    """Dotted module path for a source file, used for import-aware resolution.
+
+    ``core/dispatch.py`` -> ``core.dispatch``; ``pkg/__init__.py`` -> ``pkg``.
+    The value is only a hint for scoring call targets, never a claim about how
+    the project is actually packaged.
+    """
+    parts = [part for part in Path(rel_path).parent.parts if part not in (".", "")]
+    stem = Path(rel_path).stem
+    if stem != "__init__":
+        parts.append(stem)
+    return ".".join(parts)
 
 
 def decode(path: Path) -> str | None:
@@ -203,6 +230,7 @@ def extract_python(rel_path: str, text: str) -> list[Unit]:
                         source=segment,
                         calls=calls,
                         confidence="exact",
+                        module=module_name(rel_path),
                     )
                 )
                 visit(child, qualname + ".")
@@ -336,6 +364,7 @@ def extract_generic(rel_path: str, text: str, language: str) -> list[Unit]:
                     source=body,
                     calls=calls,
                     confidence="heuristic",
+                    module=module_name(rel_path),
                 )
             )
 

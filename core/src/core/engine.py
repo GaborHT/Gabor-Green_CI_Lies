@@ -19,7 +19,7 @@ import re
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Iterable, Mapping, Sequence
 
 from ._meta import ENGINE_NAME, ENGINE_VERSION, __version__
 from .findings import Finding, Report, ScanMeta
@@ -30,6 +30,7 @@ from .languages import (
     extract,
     iter_source_files,
     language_of,
+    language_of_text,
 )
 from .rules import Rule, RuleError, load_rules, ruleset_digest
 
@@ -37,7 +38,76 @@ from .rules import Rule, RuleError, load_rules, ruleset_digest
 MAX_PATHS_PER_SITE = 24
 SNIPPET_CONTEXT = 2
 
-_COMMENT_RE = re.compile(r"(#.*$|//.*$|/\*.*?\*/|--.*$)", re.MULTILINE | re.DOTALL)
+#: Comment syntax per language. Kept language-aware on purpose: a single regex
+#: that accepts every comment prefix would swallow string literals. ``--path``
+#: inside a Python call is not a comment, and ``#`` inside a Java annotation is
+#: not either. Note the absence of ``re.DOTALL`` - ``.`` must never cross a
+#: newline, or one ``#`` erases the remainder of the function.
+_COMMENT_PATTERNS = {
+    "python": re.compile(r"#[^\n]*"),
+    "php": re.compile(r"//[^\n]*|#[^\n]*|/\*[\s\S]*?\*/"),
+    "java": re.compile(r"//[^\n]*|/\*[\s\S]*?\*/"),
+    "typescript": re.compile(r"//[^\n]*|/\*[\s\S]*?\*/"),
+    "javascript": re.compile(r"//[^\n]*|/\*[\s\S]*?\*/"),
+}
+_DEFAULT_COMMENT_RE = re.compile(r"//[^\n]*|/\*[\s\S]*?\*/")
+
+
+def _strip_comments(source: str, language: str) -> str:
+    """Remove comments using ``language``'s syntax, leaving literals intact."""
+    pattern = _COMMENT_PATTERNS.get(language, _DEFAULT_COMMENT_RE)
+    return pattern.sub("", source)
+
+
+def _marker_pattern(marker: str) -> re.Pattern[str]:
+    """Compile an action marker into a receiver-agnostic regex.
+
+    Markers are written as they appear in one sample file
+    (``order["status"] = "dispatched"``), but the same action shows up with a
+    different variable name in a loop (``o["status"] = "dispatched"``) or on
+    another object (``this.status = DISPATCHED``). Matching the literal text
+    would silently under-report - a false negative in a gate is worse than a
+    false positive, because the gate is what is supposed to catch the lie.
+
+    So identifiers outside string literals become ``\\w+`` and runs of
+    whitespace become ``\\s*``. Literals are preserved exactly, so
+    ``"dispatched"`` still has to be the actual value.
+    """
+    parts: list[str] = []
+    index = 0
+    length = len(marker)
+    while index < length:
+        char = marker[index]
+        if char in "\"'":
+            end = marker.find(char, index + 1)
+            if end < 0:
+                end = length - 1
+            parts.append(re.escape(marker[index : end + 1]))
+            index = end + 1
+        elif char.isalnum() or char == "_":
+            end = index
+            while end < length and (marker[end].isalnum() or marker[end] == "_"):
+                end += 1
+            parts.append(r"\w+")
+            index = end
+        elif char.isspace():
+            while index < length and marker[index].isspace():
+                index += 1
+            parts.append(r"\s*")
+        else:
+            parts.append(re.escape(char))
+            index += 1
+    return re.compile("".join(parts))
+
+
+def _marker_offsets(source: str, markers: Sequence[str]) -> list[int]:
+    """Offsets at which any action marker matches in ``source``."""
+    offsets: list[int] = []
+    for marker in markers:
+        match = _marker_pattern(marker).search(source)
+        if match is not None:
+            offsets.append(match.start())
+    return offsets
 
 
 @dataclass(frozen=True)
@@ -47,7 +117,14 @@ class PathHop:
 
 
 class CallGraph:
-    """Name-indexed call graph over the extracted units."""
+    """Name-indexed call graph over the extracted units.
+
+    Calls are resolved to *concrete* units rather than to bare names. With only
+    a name index, two files that each define ``dispatch`` share a single node, so
+    a guard in one file appears to protect the other. That false union was the
+    source of a real false positive; resolution now scores candidates by module
+    affinity and breaks ties deterministically by file path.
+    """
 
     def __init__(self, units: Sequence[Unit]) -> None:
         self.units = list(units)
@@ -57,16 +134,21 @@ class CallGraph:
             self.by_qualname.setdefault(f"{unit.rel_path}::{unit.qualname}", unit)
             self.by_name[unit.name].append(unit)
 
-        # callee name -> units that call it
+        # concrete edge: caller unit key -> list of callee units
+        self.edges: dict[str, list[Unit]] = defaultdict(list)
+        # callee unit key -> units that call it
         self.callers: dict[str, list[Unit]] = defaultdict(list)
-        # unit key -> set of callee names called from that unit
-        self.callees: dict[str, set[str]] = defaultdict(set)
+
         for unit in self.units:
-            key = self.key(unit)
+            seen: set[str] = set()
             for call in unit.calls:
-                for name in self._resolve_names(call):
-                    self.callers[name].append(unit)
-                    self.callees[key].add(name)
+                for callee in self._resolve_call(unit, call):
+                    callee_key = self.key(callee)
+                    if callee_key in seen or callee_key == self.key(unit):
+                        continue
+                    seen.add(callee_key)
+                    self.edges[self.key(unit)].append(callee)
+                    self.callers[callee_key].append(unit)
 
         self.entry_points = self._find_entry_points()
 
@@ -74,21 +156,58 @@ class CallGraph:
     def key(unit: Unit) -> str:
         return f"{unit.rel_path}::{unit.qualname}"
 
-    @staticmethod
-    def _resolve_names(call: CallSite) -> list[str]:
-        names = {call.name}
-        if "." in call.dotted:
-            names.add(call.dotted)
-        return sorted(names)
+    def _resolve_call(self, caller: Unit, call: CallSite) -> list[Unit]:
+        """Map a call site to the units it can actually reach.
+
+        Scoring, highest first:
+
+        1. the callee is defined in the caller's own file (local definition),
+        2. the callee's module equals or is a suffix of the called dotted path
+           (``core.dispatch.dispatch`` from ``module=core.dispatch``),
+        3. the called dotted path contains the callee's module,
+        4. no signal at all -> every same-named unit (conservative fallback).
+
+        Ties are broken by ``(rel_path, start_line)`` so the graph is identical
+        on every run and on every machine.
+        """
+        simple = call.dotted.split(".")[-1]
+        candidates = self.by_name.get(simple, [])
+        if not candidates:
+            return []
+
+        caller_module = caller.module
+        scored: list[tuple[int, tuple, Unit]] = []
+        for candidate in candidates:
+            score = 0
+            if candidate.rel_path == caller.rel_path:
+                score = 100
+            elif candidate.module and candidate.module == caller_module:
+                score = 80
+            elif candidate.module and call.dotted.startswith(candidate.module + "."):
+                score = 60
+            elif candidate.module and f".{candidate.module}." in f".{call.dotted}.":
+                score = 40
+            elif "." not in call.dotted:
+                # Bare call resolved by name: keep it, lowest priority.
+                score = 10
+            if score:
+                scored.append((score, (candidate.rel_path, candidate.start_line), candidate))
+
+        if not scored:
+            return []
+
+        best = max(score for score, _, _ in scored)
+        top = [c for score, _, c in sorted(scored, key=lambda s: (-s[0], s[1])) if score == best]
+        return top
 
     def called_by_anyone(self, unit: Unit) -> bool:
         """True when another unit references ``unit`` (i.e. it is not an entry point)."""
-        return any(u is not unit for u in self.callers.get(unit.name, ()))
+        return bool([u for u in self.callers.get(self.key(unit), ()) if self.key(u) != self.key(unit)])
 
     def _find_entry_points(self) -> list[Unit]:
         entries: list[Unit] = []
         for unit in self.units:
-            callers = [u for u in self.callers.get(unit.name, ()) if self.key(u) != self.key(unit)]
+            callers = [u for u in self.callers.get(self.key(unit), ()) if self.key(u) != self.key(unit)]
             if not callers:
                 entries.append(unit)
         entries.sort(key=lambda u: (u.rel_path, u.start_line, u.qualname))
@@ -112,8 +231,9 @@ class CallGraph:
     def paths_to(self, target: Unit, max_depth: int) -> list[list[PathHop]]:
         """All bounded simple paths from an entry point down to ``target``.
 
-        Returned paths are ordered deterministically and capped at
-        :data:`MAX_PATHS_PER_SITE`.
+        Traversal follows resolved edges, so a same-named function in another
+        file is a different node. Results are ordered deterministically and
+        capped at :data:`MAX_PATHS_PER_SITE`.
         """
         target_key = self.key(target)
         results: list[list[PathHop]] = []
@@ -128,19 +248,15 @@ class CallGraph:
                 if len(path) > max_depth:
                     continue
                 current = path[-1].unit
-                for callee_name in sorted(self.callees.get(self.key(current), ())):
-                    next_units = [
-                        u
-                        for u in self.by_name.get(callee_name.split(".")[-1], ())
-                        if self.key(u) not in {self.key(hop.unit) for hop in path}
-                    ]
-                    for nxt in next_units:
-                        call = next((c for c in current.calls if c.name == callee_name.split(".")[-1]), None)
-                        new_path = path + [PathHop(nxt, call)]
-                        if self.key(nxt) == target_key:
-                            results.append(new_path)
-                        elif len(new_path) <= max_depth:
-                            queue.append(new_path)
+                for nxt in self.edges.get(self.key(current), ()):
+                    if self.key(nxt) in {self.key(hop.unit) for hop in path}:
+                        continue
+                    call = next((c for c in current.calls if c.name == nxt.name), None)
+                    new_path = path + [PathHop(nxt, call)]
+                    if self.key(nxt) == target_key:
+                        results.append(new_path)
+                    elif len(new_path) <= max_depth:
+                        queue.append(new_path)
                 if len(results) >= MAX_PATHS_PER_SITE:
                     break
             if len(results) >= MAX_PATHS_PER_SITE:
@@ -170,7 +286,7 @@ def _normalize_body(unit: Unit) -> str:
     which is not a difference in behaviour. Ignoring it is what makes a copy
     recognisable as a copy.
     """
-    body = _COMMENT_RE.sub("", unit.source)
+    body = _strip_comments(unit.source, unit.language)
     lines = [line for line in body.splitlines() if line.strip()]
     if lines:
         # Drop the declaration line (``def foo(``, ``public Order foo(``).
@@ -248,13 +364,38 @@ class Engine:
         include: Sequence[str] = (),
         exclude: Sequence[str] = (),
         entry_points: Sequence[str] = (),
+        overrides: Mapping[str, str] | None = None,
     ) -> Report:
+        """Scan ``path`` and return a :class:`Report`.
+
+        ``overrides`` maps a path (absolute, or relative to ``path``) to the
+        source text that should be used *instead of* what is on disk. It exists
+        so a gate can judge proposed content before it is written: a review that
+        only sees committed bytes can only report, never prevent.
+
+        An override for a file that does not exist yet is added to the scan, so
+        a brand new file is analysed exactly as it will be after the write.
+        """
         root = Path(path).resolve()
         if not root.exists():
             raise FileNotFoundError(f"path not found: {root}")
 
+        override_rel: dict[str, str] = {}
+        for raw_path, text in (overrides or {}).items():
+            candidate = Path(raw_path)
+            if not candidate.is_absolute():
+                candidate = root / candidate
+            try:
+                override_rel[candidate.resolve().relative_to(root).as_posix()] = text
+            except ValueError:
+                # Outside the scanned root: not part of this graph.
+                continue
+
         default_excludes = ("node_modules", ".git", "__pycache__", "venv", ".venv", "dist", "build")
         files = iter_source_files(root, (*default_excludes, *exclude))
+
+        # Apply overrides to files that are on disk. A brand new file is appended
+        # later, from the override map itself.
 
         units: list[Unit] = []
         scanned: list[str] = []
@@ -272,7 +413,7 @@ class Engine:
             language = language_of(file_path)
             if language is None:
                 continue
-            text = decode(file_path)
+            text = override_rel.get(rel) or decode(file_path)
             considered.append(rel)
             if text is None:
                 skipped.append(rel)
@@ -302,6 +443,46 @@ class Engine:
                             "Fix the syntax error, or exclude the file explicitly with "
                             "--exclude if it is generated code."
                         ),
+                        trace=(detail,),
+                    )
+                )
+                continue
+            scanned.append(rel)
+            units.extend(file_units)
+
+        # Files that exist only as an override: the write has not happened yet,
+        # but the verdict must already account for them. Treating a new file as
+        # absent and judging only what was committed is precisely the blind spot
+        # a pre-write gate exists to close.
+        disk_rel = {_rel(p, root) for p in files}
+        for rel in sorted(override_rel):
+            if rel in disk_rel:
+                continue
+            if include_set and not any(rel.startswith(p) or rel == p for p in include_set):
+                continue
+            language = language_of_text(rel)
+            if language is None:
+                continue
+            considered.append(rel)
+            try:
+                file_units = extract(rel, override_rel[rel], language)
+            except (SyntaxError, ValueError) as exc:
+                detail = f"{rel}: {type(exc).__name__}: {exc}"
+                parse_errors.append(detail)
+                findings.append(
+                    Finding(
+                        rule_id="GATE000_PARSE_ERROR",
+                        severity="error",
+                        message=(
+                            f"Cannot parse the proposed version of {rel}; the edit would "
+                            "introduce a syntax error, so no rule could be evaluated."
+                        ),
+                        path=rel,
+                        line=getattr(exc, "lineno", None) or 1,
+                        unit="",
+                        language=language,
+                        confidence="exact",
+                        remediation="Fix the syntax error before writing this file.",
                         trace=(detail,),
                     )
                 )
@@ -398,21 +579,32 @@ class Engine:
         unit is not treated as a dispatch site at all.
         """
         if markers:
-            offsets = []
-            for marker in markers:
-                found = unit.source.find(marker)
-                if found >= 0:
-                    offsets.append(found)
+            offsets = _marker_offsets(unit.source, markers)
             if offsets:
                 return min(offsets)
         call = self._first_call(unit, guard_names, exclude=True)
         return call.offset if call else None
 
-    def _is_action_unit(self, unit: Unit, markers: Sequence[str], guard_names: set[str]) -> bool:
-        """True when ``unit`` performs the protected action, directly or by delegating."""
-        if markers and any(marker in unit.source for marker in markers):
+    def _is_action_unit(self, unit: Unit, markers: Sequence[str], guard_names: set[str],
+                        graph: CallGraph, target_keys: set[str]) -> bool:
+        """True when ``unit`` performs the protected action itself.
+
+        A unit qualifies only if it contains a declared action marker, or it
+        hands control to *another dispatch target*. Merely calling some function
+        is not enough: ``test_login_flow`` calls ``client.get`` and is named
+        nothing like a dispatch, but a loose "calls anything" test would accuse
+        every helper on the path. Requiring a marker or a hop to a real target
+        keeps the heuristic anchored to the rule's stated evidence.
+
+        ``target_keys`` excludes ``unit`` itself, so a target that calls a
+        sibling target is not credited with its own call.
+        """
+        if _marker_offsets(unit.source, markers):
             return True
-        return self._first_call(unit, guard_names, exclude=True) is not None
+        for callee in graph.edges.get(CallGraph.key(unit), ()):
+            if CallGraph.key(callee) in target_keys:
+                return True
+        return False
 
     def _check_guard_reachability(self, rule: Rule, graph: CallGraph) -> list[Finding]:
         """Every entry point that can dispatch must be guarded on its way there.
@@ -443,7 +635,12 @@ class Engine:
         # A target must actually perform the action. Wrappers that only forward
         # to another target are collapsed into it so that one shared
         # implementation is reported once, not once per caller.
-        acting = [t for t in raw_targets if self._is_action_unit(t, markers, guard_names)]
+        raw_keys = {CallGraph.key(t) for t in raw_targets}
+        acting = [
+            t
+            for t in raw_targets
+            if self._is_action_unit(t, markers, guard_names, graph, raw_keys - {CallGraph.key(t)})
+        ]
         target_units = self._minimal_targets(acting, graph, target_names)
         target_keys = {CallGraph.key(u) for u in target_units}
 
