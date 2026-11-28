@@ -4,7 +4,7 @@ name: quality-gate
 # the merge criterion on their own -- a patch that passes tests yet violates a
 # structural rule must not be merged. That is the whole point of this job.
 #
-# The repository is three independent uv packages. Each one is synced and tested
+# The repository is four independent uv packages. Each one is synced and tested
 # from its own directory so a shared environment can never hide a missing
 # dependency or an accidental cross-package import.
 
@@ -77,7 +77,7 @@ jobs:
         # one tree CI forgot to point the gate at.
         run: |
           set -eu
-          for src in ../core/src ../cli/src ../rest/src; do
+          for src in ../core/src ../cli/src ../rest/src ../hook/src; do
             echo "::group::greenci lint $src"
             uv run greenci lint --path "$src"
             echo "::endgroup::"
@@ -119,6 +119,45 @@ jobs:
       - name: REST tests
         run: uv run pytest -q
 
+  hook:
+    name: hook
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: hook
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: hook/uv.lock
+
+      - name: Sync the hook environment
+        run: uv sync --locked
+
+      - name: Hook contract tests
+        run: uv run pytest -q
+
+      - name: The launcher runs the gate without uv on PATH
+        # The manifest invokes `.github/hooks/greenci.sh`, not `uv run`, precisely
+        # so a machine without uv still has a working hook. Running the wrapper
+        # with a PATH that has no uv proves the contract holds, and that the
+        # committed command is the one being tested.
+        working-directory: .
+        run: |
+          echo '{"hookEventName":"sessionStart"}' | sh .github/hooks/greenci.sh \
+            | grep -q 'greenci quality gate is armed'
+
+      - name: The launcher never fails closed
+        # A non-zero preToolUse exit is a *deny* for every tool, so this is the
+        # invariant that keeps a misconfigured machine usable.
+        working-directory: .
+        run: |
+          out=$(echo 'not json' | sh .github/hooks/greenci.sh)
+          echo "stdout: $out"
+          test "$out" = "{}"
+
   packages:
     name: packages stay independent
     runs-on: ubuntu-24.04
@@ -134,7 +173,7 @@ jobs:
         # Syncing in sequence is the check: if a package secretly relied on a
         # shared or nested environment, this step would fail on a clean runner.
         run: |
-          for pkg in core cli rest; do
+          for pkg in core cli rest hook; do
             echo "::group::uv sync $pkg"
             (cd "$pkg" && uv sync --locked)
             echo "::endgroup::"
@@ -143,7 +182,7 @@ jobs:
       - name: Each package owns exactly one .venv, none tracked
         run: |
           set -eu
-          for pkg in core cli rest; do
+          for pkg in core cli rest hook; do
             test -f "$pkg/.venv/pyvenv.cfg" || { echo "missing $pkg/.venv"; exit 1; }
           done
           if git ls-files --error-unmatch "*/.venv/*" >/dev/null 2>&1; then
@@ -156,7 +195,7 @@ jobs:
         # the isolation check is visible in the package job's log.
         run: |
           set -eu
-          for name in cli rest; do
+          for name in cli rest hook; do
             if ls core/.venv/lib/python*/site-packages | grep -qiE "^${name}(-|\.)"; then
               echo "::error::${name} is installed in core/.venv"
               exit 1
@@ -167,7 +206,7 @@ jobs:
       - name: Layout is src/<package>, never src/<package>/<package>
         run: |
           set -eu
-          for pkg in core cli rest; do
+          for pkg in core cli rest hook; do
             test -d "$pkg/src/$pkg" || { echo "missing $pkg/src/$pkg"; exit 1; }
             test ! -d "$pkg/src/$pkg/$pkg" || { echo "nested $pkg/src/$pkg/$pkg"; exit 1; }
           done

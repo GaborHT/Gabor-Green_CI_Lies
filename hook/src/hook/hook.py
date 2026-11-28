@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PostToolUse hook: run the greenci gate after an agent edits a file.
+"""Agent hook: run the greenci gate around an agent's file edits.
 
 Design decision: **the changed file decides whether to run, the whole tree
 decides the verdict.**
@@ -42,14 +42,29 @@ IGNORED_DIRS = {"node_modules", ".git", "__pycache__", ".venv", "venv", "dist", 
 TIMEOUT_SECONDS = 120
 BASELINE_NAME = ".greenci-hook-baseline.json"
 
-#: Repository root (the directory this script ships in).
-TOOL_ROOT = Path(__file__).resolve().parents[1]
-
 #: The repository is split into sibling packages, each owning a ``src/`` tree:
-#: ``core/`` (engine), ``cli/`` (argparse surface) and ``rest/`` (HTTP wrapper).
-#: Importing them needs those ``src`` directories on the path, so they are
-#: listed here once rather than being hard-coded at each call site.
-PACKAGE_DIRS = ("core", "cli", "rest")
+#: ``core/`` (engine), ``cli/`` (argparse surface), ``rest/`` (HTTP wrapper) and
+#: ``hook/`` (this package). Importing them needs those ``src`` directories on
+#: the path, so they are listed here once rather than at each call site.
+PACKAGE_DIRS = ("core", "cli", "rest", "hook")
+
+
+def _tool_root() -> Path:
+    """The repository root: the directory that owns the sibling packages.
+
+    This module lives at ``hook/src/hook/hook.py``, so the root is three levels
+    up. A wheel install has no siblings next to it; there the installed
+    ``core``/``cli`` distributions are used instead and the working directory is
+    the only root that still makes sense.
+    """
+    candidate = Path(__file__).resolve().parents[3]
+    if all((candidate / name).is_dir() for name in ("core", "cli")):
+        return candidate
+    return Path.cwd()
+
+
+#: Repository root, used as the subprocess cwd for ``python -m cli``.
+TOOL_ROOT = _tool_root()
 
 
 def _package_roots() -> list[Path]:
@@ -117,7 +132,13 @@ def extract_paths(payload: dict) -> list[str]:
 
 
 def normalise(raw_path: str, root: Path) -> Path | None:
-    """Resolve a payload path to an absolute path, or ``None`` if unusable."""
+    """Resolve a payload path to an absolute path, or ``None`` if unusable.
+
+    The result is fully resolved (symlinks collapsed). The harness sends the path
+    exactly as the user opened the workspace, which may be a symlinked route to
+    the same file; keeping both spellings around makes ``relative_to`` fail
+    against the resolved project root and the edit is silently skipped.
+    """
     text = raw_path.strip()
     if text.startswith("file://"):
         text = text[len("file://") :]
@@ -125,8 +146,8 @@ def normalise(raw_path: str, root: Path) -> Path | None:
         return None
     candidate = Path(text)
     if not candidate.is_absolute():
-        candidate = (root / candidate).resolve()
-    return candidate
+        candidate = root / candidate
+    return candidate.resolve()
 
 
 def project_root_for(path: Path, fallback: Path) -> Path:
@@ -150,7 +171,14 @@ def is_relevant(path: Path, root: Path) -> bool:
     try:
         rel = path.relative_to(root)
     except ValueError:
-        return False
+        # A different spelling of the same directory (for example a symlink
+        # pointing at the checkout) is not a different tree. Compare resolved
+        # forms before concluding the file is out of scope, otherwise a
+        # symlinked workspace silently disables the gate.
+        try:
+            rel = path.resolve().relative_to(root.resolve())
+        except ValueError:
+            return False
     return not any(part in IGNORED_DIRS for part in rel.parts)
 
 
@@ -612,7 +640,7 @@ def main() -> int:
         return 0
 
     if lowered_event == "pretooluse":
-        return handle_pre_tool_use(root, relevant, payload)
+        return handle_pre_tool_use(root, [str(path) for path in relevant], payload)
 
     exit_code, findings, error = run_gate(root)
     if error:
@@ -681,9 +709,18 @@ def handle_pre_tool_use(root: Path, relevant: list[str], payload: dict) -> int:
     return 0
 
 
-if __name__ == "__main__":
+def run() -> int:
+    """Entry point shared by ``python -m hook`` and the ``greenci-hook`` script.
+
+    A hook must never crash the agent loop, so an unexpected exception is
+    reported as a message and converted into an allow (exit ``0``).
+    """
     try:
-        sys.exit(main())
+        return main()
     except Exception as exc:  # noqa: BLE001 - a hook must never crash the agent
         print(json.dumps({"systemMessage": f"greenci hook crashed: {exc}"}))
-        sys.exit(0)
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run())

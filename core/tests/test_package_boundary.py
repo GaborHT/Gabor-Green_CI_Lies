@@ -1,10 +1,10 @@
 """The engine must not grow a dependency on a UI package.
 
-The repository is three uv packages that depend one way: ``cli`` and ``rest``
-wrap ``core``. If ``core`` ever imports one of them the boundary collapses, the
-engine can no longer be tested or embedded on its own, and the packages stop
-being separable. These assertions are cheap and they fail at the moment the
-boundary is crossed, not months later.
+The repository is four uv packages that depend one way: ``cli``, ``rest`` and
+``hook`` wrap ``core``. If ``core`` ever imports one of them the boundary
+collapses, the engine can no longer be tested or embedded on its own, and the
+packages stop being separable. These assertions are cheap and they fail at the
+moment the boundary is crossed, not months later.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from pathlib import Path
 import core
 
 SOURCE = Path(core.__file__).resolve().parent
-UI_PACKAGES = {"cli", "rest"}
+UI_PACKAGES = {"cli", "rest", "hook"}
 
 
 def _imported_modules(path: Path) -> set[str]:

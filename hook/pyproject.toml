@@ -1,0 +1,41 @@
+[project]
+name = "hook"
+version = "0.1.0"
+description = "VS Code agent hook that pauses or blocks an edit introducing a greenci finding"
+readme = "README.md"
+authors = [
+    { name = "hydro63", email = "peter.hudak.63nn@gmail.com" }
+]
+requires-python = ">=3.14.5"
+# The hook shells out to `cli` and imports `core.engine` in-process when it can
+# judge proposed content, so both are real dependencies, not test-only ones.
+dependencies = [
+    "core",
+    "cli",
+]
+
+[project.scripts]
+greenci-hook = "hook:run"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "hook"
+module-root = "src"
+
+[tool.uv.sources]
+# Sibling packages with their own pyproject and their own .venv, reached by path
+# so an edit in ../core or ../cli is visible without reinstalling.
+core = { path = "../core", editable = true }
+cli = { path = "../cli", editable = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

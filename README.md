@@ -215,8 +215,8 @@ Useful flags: `--fail-on {info,warning,error}`, `--include PREFIX`,
 ## Running inside the coding loop
 
 CI catches a lie at push time. The same gate also runs while an AI agent is
-still editing: `.github/hooks/greenci.json` registers VS Code hooks that invoke
-`scripts/greenci_hook.py` and stop a bad edit before it lands.
+still editing: `.github/hooks/greenci.json` registers VS Code hooks that run the
+`hook` package (`python -m hook`) and stop a bad edit before it lands.
 
 The `preToolUse` entry is the real gate. When an edit would introduce a new
 violation, the hook returns `permissionDecision: "ask"` — the write is **paused**,
@@ -228,6 +228,15 @@ Nothing to install — repository hooks load automatically in a trusted
 workspace. A `sessionStart` entry injects the engine version and rule digest
 into the session, so a hook that failed to load is visible instead of being
 mistaken for a hook that keeps passing.
+
+The manifest calls a small launcher (`.github/hooks/greenci.sh` and `greenci.ps1`)
+rather than `uv run`, because a hook that fails to start is read as a **denial of
+every tool** — that is not a hypothetical, it is what a bare `python3` did on
+Windows by resolving to the Microsoft Store alias stub. The launcher finds the
+package venv, falls back to any real interpreter, and always exits `0`, emitting
+`{}` ("no decision") when the gate cannot run. A degraded environment skips the
+check and says so; it never wedges the session. Run `cd hook && uv sync` to give
+the gate an interpreter it can actually use.
 
 The scope split is deliberate. **The changed file decides whether to run** (a
 docs or fixture edit must not spawn a scan); **the whole project decides the
@@ -278,7 +287,7 @@ requires.
 
 ## Layout
 
-Three independent uv packages. Each has its own `pyproject.toml`, its own
+Four independent uv packages. Each has its own `pyproject.toml`, its own
 `.python-version` and its own `.venv`; nothing is installed twice and nothing is
 shared, so `uv sync` in one directory never changes another.
 
@@ -290,16 +299,17 @@ cli/          the command line: argparse surface, exit codes, renderers
   src/cli/      cli.py, __main__.py
   tests/        CLI contract tests (exit codes, text/json/sarif output)
 rest/         the HTTP wrapper: `POST /lint`, `GET /health`, same report schema
+hook/         the VS Code agent hook: `preToolUse` pause, `postToolUse` backstop
+  src/hook/     hook.py, _bootstrap.py (stdlib-only launcher), __main__.py
+  tests/        hook contract tests (payload dialects, baseline, pause/allow)
 examples/     Patch A, B0, B, C from the experiment, plus Java and TypeScript
 experiments/  reproduce.py — the end-to-end demonstration and its assertions
-scripts/      greenci_hook.py — the VS Code agent hook (pause + post-write backstop)
-tests/        hook contract tests (payload dialects, baseline, pause/allow)
 docs/         ONBOARDING.md, PROJECT_OVERVIEW.md
 ```
 
-The dependency direction is one-way: `cli` and `rest` depend on `core`, and
-`core` depends on neither. That is what keeps the engine testable and reusable
-without a UI.
+The dependency direction is one-way: `cli`, `rest` and `hook` depend on `core`,
+and `core` depends on neither. That is what keeps the engine testable and
+reusable without a UI.
 
 ### REST surface
 
@@ -327,11 +337,12 @@ repository root.
 cd core && uv sync && uv run pytest     # engine only
 cd cli  && uv sync && uv run pytest     # CLI only
 cd rest && uv sync && uv run pytest     # REST only
+cd hook && uv sync && uv run pytest     # hook contracts only
 ```
 
-`cli` installs `core` from `../core` as an editable path dependency, so an
-engine edit is visible immediately without reinstalling — while each package
-keeps its own `.venv`.
+`cli`, `rest` and `hook` install `core` from `../core` as an editable path
+dependency, so an engine edit is visible immediately without reinstalling —
+while each package keeps its own `.venv`.
 
 Further reading: `docs/PROJECT_OVERVIEW.md` (architecture and metric rationale),
 `docs/ONBOARDING.md` (install, commands, how to read a finding).
