@@ -18,7 +18,7 @@ demo/
     src/refunds/        core.py (shared path), portal.py, api.py, batch.py
     tests/              "today's CI": green for every patch
   rules/              the demo rule the gate enforces
-  patches/            the two candidate patches, as plain unified diffs
+  patches/            the candidate patches, as plain unified diffs
   experiment/         "tomorrow's tests": written once, run against both patches
   reproduce.py        the narrated end-to-end run
   check_demo.py       the one assertion CI must never lose
@@ -41,10 +41,12 @@ rule, `D001_AUDIT_LOG_BEFORE_REFUND` (`guard_reachability`):
 - **target** — `issue_refund` and `*_refund`, i.e. the shared path *and* any
   per-channel copy a patch might introduce;
 - **guards** — `require_audit_actor`;
-- **action markers** — `payment["status"] = "refunded"`, the line that means the
-  money left the account;
-- **ordering** — the guard must run *before* the marker. A guard placed after the
-  refund is a fake fix and does not count.
+- **action markers** — `ledger.record(payment)`, the first irreversible write,
+  plus the `status = "refunded"` line that follows it;
+- **ordering** — the guard must run *before* the first marker. Because the
+  earliest marker is the ledger write itself, "guard before the money moves" is
+  literally what the rule checks: a guard placed after it is a fake fix and does
+  not count.
 
 The gate walks the call graph from every entry point that reaches a target and
 fails when it finds a path with no guard hop. It reports the path it took, the
@@ -53,19 +55,20 @@ the number that actually separates the two patches.
 
 ---
 
-## The two patches
+## The patches
+
+The story is carried by two patches — A and B. Two more exist to prove the rule
+is not passing them by accident.
 
 | patch | what it does |
 | --- | --- |
-| [good.patch](patches/good.patch) | adds the guard as the first line of the shared `issue_refund()` |
-| [violating.patch](patches/violating.patch) | deletes the shared path, copies the refund flow into `portal_refund`, `api_refund` and `batch_refund`, and guards only the portal |
+| [good.patch](patches/good.patch) | **A** — adds the guard as the first line of the shared `issue_refund()` |
+| [violating.patch](patches/violating.patch) | **B** — deletes the shared path, copies the refund flow into `portal_refund`, `api_refund` and `batch_refund`, and guards only the portal |
+| [fake_fix.patch](patches/fake_fix.patch) | **A'** — the guard exists and every path calls it, but *after* `ledger.record()`, so the money already moved |
+| [third_edit.patch](patches/third_edit.patch) | applied on top of `violating.patch`: the two missing guards, i.e. the smallest set of edits that makes every path safe |
 
-[third_edit.patch](patches/third_edit.patch) is the follow-up the presentation
-asks for: the smallest set of edits on top of `violating.patch` that makes
-everything safe — two more guards, because Patch B has three copies.
-
-Both patches are real, applicable diffs against `demo/project`. Nothing about
-them is simulated:
+Every one of them is a real, applicable diff against `demo/project`. Nothing is
+simulated:
 
 ```bash
 cp -R demo/project /tmp/refunds
@@ -82,7 +85,15 @@ baseline (no patch)               green        FAIL     FAIL   FAIL    FAIL    1
 A  one guard on the shared path   green        PASS     PASS   PASS    PASS    1              0
 B  guard only in the portal       green        PASS     FAIL   FAIL    FAIL    3              2
 B' B + the two missing guards     green        PASS     PASS     PASS    PASS    3              0
+A' the guard, after ledger.record green        FAIL     FAIL   FAIL    FAIL    1              1
 ```
+
+Read the last row next to patch A. Both add the same one-line guard to the same
+function; the only difference is the line it sits on. Every path calls it, the
+guard module gets full line coverage, and today's CI is green for both — yet on
+A' every entry point has already written to the ledger before the check runs.
+Only the *ordering* of the marker separates them, which is why the rule marks
+`ledger.record()` and not just the status line that follows it.
 
 `sites needed` is the presentation's "sites needed for all to pass": how many
 places must be guarded for every path to pass. It is a property of the patch's
@@ -182,6 +193,7 @@ baseline (no patch)                  10/19          no path
 A  one guard on the shared path      11/19          portal, api, batch
 B  guard only in the portal          11/19          portal
 B' B + the two missing guards        11/19          portal, api, batch
+A' the guard, after ledger.record    11/19          portal, api, batch
 ```
 
 Patch A and Patch B have **identical line coverage of the guard**. The portal
@@ -189,6 +201,11 @@ alone touches every line of it, so a coverage threshold cannot tell them apart �
 that is the SonarQube baseline the brief mentions, and it is necessary but not
 sufficient. The right-hand column is the evidence coverage cannot give you: on
 Patch B the guard runs for one entry point out of three.
+
+Patch A' makes the same point from the other side. Its coverage is identical to
+Patch A and the guard runs on all three paths, so neither a coverage number nor
+"was the guard called?" separates them. What separates them is *when* the guard
+ran relative to the write, and that is what the rule's marker ordering encodes.
 
 `demo/experiment` shows the tests that *would* catch it — and the honest answer
 is that you would have to remember to write them for every new entry point,
