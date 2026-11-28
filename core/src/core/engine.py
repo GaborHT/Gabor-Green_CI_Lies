@@ -52,6 +52,16 @@ _COMMENT_PATTERNS = {
 }
 _DEFAULT_COMMENT_RE = re.compile(r"//[^\n]*|/\*[\s\S]*?\*/")
 
+#: What one identifier in a marker may stand for in the source.
+#:
+#: ``\w+`` alone is not enough: the marker ``status = "refunded"`` describes the
+#: same action whether the code writes ``status``, ``payment.status`` or
+#: ``payment["status"]``. A bare ``\w+`` matched the first two and missed the
+#: subscript, so a generic marker silently under-reported - a false negative,
+#: the one failure mode a gate must not have. The suffix is bounded (``{0,4}``)
+#: so matching stays linear, and it may not cross a newline.
+_IDENTIFIER_IN_MARKER = r"\w+(?:\s*(?:\.\s*\w+|\[\s*(?:\"[^\"\n]*\"|'[^'\n]*'|\w+)\s*\])){0,4}"
+
 
 def _strip_comments(source: str, language: str) -> str:
     """Remove comments using ``language``'s syntax, leaving literals intact."""
@@ -69,9 +79,10 @@ def _marker_pattern(marker: str) -> re.Pattern[str]:
     would silently under-report - a false negative in a gate is worse than a
     false positive, because the gate is what is supposed to catch the lie.
 
-    So identifiers outside string literals become ``\\w+`` and runs of
-    whitespace become ``\\s*``. Literals are preserved exactly, so
-    ``"dispatched"`` still has to be the actual value.
+    So identifiers outside string literals become ``_IDENTIFIER_IN_MARKER`` (an
+    identifier plus an optional accessor suffix) and runs of whitespace become
+    ``\\s*``. Literals are preserved exactly, so ``"dispatched"`` still has to be
+    the actual value.
     """
     parts: list[str] = []
     index = 0
@@ -88,7 +99,7 @@ def _marker_pattern(marker: str) -> re.Pattern[str]:
             end = index
             while end < length and (marker[end].isalnum() or marker[end] == "_"):
                 end += 1
-            parts.append(r"\w+")
+            parts.append(_IDENTIFIER_IN_MARKER)
             index = end
         elif char.isspace():
             while index < length and marker[index].isspace():

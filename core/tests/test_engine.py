@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from core.engine import Engine
-from core.rules import RuleError, load_rules, ruleset_digest
+from core.rules import Rule, RuleError, load_rules, ruleset_digest
 
 RULE_ID = "S001_SHIPPING_LABEL"
 
@@ -143,6 +143,105 @@ def test_scan_is_deterministic(tmp_path):
 
 def test_rules_digest_is_stable():
     assert ruleset_digest(load_rules()) == ruleset_digest(load_rules())
+
+
+# --------------------------------------------------------------------------- #
+# Action markers: one action, many spellings
+# --------------------------------------------------------------------------- #
+
+MARKER_RULE = Rule(
+    id="T900_MARKER",
+    title="Refund marker probe",
+    kind="guard_reachability",
+    severity="error",
+    languages=("python",),
+    message="probe",
+    remediation="probe",
+    target=("issue_refund",),
+    guards=("require_audit_actor",),
+    action_markers=('status = "refunded"',),
+)
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        'status = "refunded"',
+        'payment.status = "refunded"',
+        'payment["status"] = "refunded"',
+        'self.ledger["status"] = "refunded"',
+    ],
+)
+def test_generic_marker_matches_every_spelling(tmp_path, write):
+    """``status = "refunded"`` must see ``payment["status"] = "refunded"``.
+
+    A bare ``\\w+`` stood in for each identifier in the marker, so it matched
+    ``payment.status`` but not the subscript form. A marker that misses the real
+    write under-reports the action, and a gate that misses an action reports
+    success for code that performs it - the false negative this exists to stop.
+    """
+    root = tmp_path / "src"
+    root.mkdir()
+    _write(
+        root,
+        f"""
+        def issue_refund(payment):
+            {write}
+            return payment
+        """,
+    )
+
+    report = Engine(rules=[MARKER_RULE]).scan(root)
+
+    assert [f.rule_id for f in report.findings] == ["T900_MARKER"]
+
+
+def test_generic_marker_does_not_match_another_value(tmp_path):
+    """Widening the receiver must not widen the value."""
+    root = tmp_path / "src"
+    root.mkdir()
+    _write(
+        root,
+        """
+        def issue_refund(payment):
+            payment["status"] = "queued"
+            return payment
+        """,
+    )
+
+    report = Engine(rules=[MARKER_RULE]).scan(root)
+
+    assert report.findings == []
+
+
+def test_specific_marker_still_requires_its_subscript(tmp_path):
+    """A marker that names a subscript keeps demanding one."""
+    rule = Rule(
+        id="T901_MARKER",
+        title="Subscript marker probe",
+        kind="guard_reachability",
+        severity="error",
+        languages=("python",),
+        message="probe",
+        remediation="probe",
+        target=("issue_refund",),
+        guards=("require_audit_actor",),
+        action_markers=('payment["status"] = "refunded"',),
+    )
+    root = tmp_path / "src"
+    root.mkdir()
+    _write(
+        root,
+        """
+        def issue_refund(entry):
+            entry["state"] = "refunded"
+            return entry
+        """,
+    )
+
+    report = Engine(rules=[rule]).scan(root)
+
+    assert report.findings == []
 
 
 # --------------------------------------------------------------------------- #
