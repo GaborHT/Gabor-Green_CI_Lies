@@ -124,9 +124,15 @@ uv run pytest
 uv run python experiments/reproduce.py
 ```
 
-The repository root is a uv workspace over `cli`, `core` and `rest`, so the same
-commands also work from there without changing directory (and `uv run pytest`
-runs every member's suite). See the top-level `README.md`.
+The three packages are independent uv projects rather than a workspace, so
+`uv run` commands are scoped to the package you are in. To run every suite, loop
+over them:
+
+```bash
+for pkg in cli core rest; do (cd "$pkg" && uv run pytest) || exit 1; done
+```
+
+See the top-level `README.md`.
 
 ## Where coverage tools fit
 

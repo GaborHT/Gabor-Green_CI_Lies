@@ -3,17 +3,18 @@
 The gate is a plain Python package with one dependency (PyYAML). No network
 access is used at scan time, so a local result matches CI exactly.
 
-It lives in the `core` workspace package as the `core.greenci` subpackage, so
-nothing here imports from (or affects) the `cli` and `rest` packages.
+It lives in the `core` package as the `core.greenci` subpackage, so nothing here
+imports from (or affects) the `cli` and `rest` packages.
 
 ## Install
 
 The gate lives inside the `core` package as the `core.greenci` subpackage.
-`cli`, `core` and `rest` form one uv workspace, so a single sync at the
-repository root installs every member (including PyYAML) into one `.venv`:
+`cli`, `core` and `rest` are separate uv projects, so you sync only the one you
+are working on:
 
 ```bash
-uv sync                       # from the repository root
+cd core
+uv sync                       # creates core/.venv with PyYAML
 ```
 
 `core/pyproject.toml` declares two entry points:
@@ -25,8 +26,8 @@ greenci = "core.greenci.cli:main"
 ```
 
 Both are available through `uv run` (`uv run greenci ...`, `uv run core`) from
-anywhere in the workspace. `uv run python -m core.greenci ...` works with no
-console script at all.
+inside `core/`. `uv run python -m core.greenci ...` works with no console script
+at all.
 
 ## First run
 

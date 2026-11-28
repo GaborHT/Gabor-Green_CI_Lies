@@ -6,8 +6,9 @@ It also contains the `core.greenci` subpackage: the deterministic quality gate
 prototype (a CLI, an AST/brace-tracking engine and YAML rule files). It is
 self-contained — nothing in `cli` or `rest` depends on it.
 
-`cli`, `core` and `rest` form a uv workspace, so `uv sync` once at the repository
-root installs all three. Everything below also works from `core/` directly.
+`cli`, `core` and `rest` are independent uv projects — `core` shares no code
+with the other two, so it has its own `uv.lock` and `.venv`. Run uv commands
+from inside `core/`.
 
 ```bash
 uv run greenci lint --path examples/patch-b/src   # the gate
