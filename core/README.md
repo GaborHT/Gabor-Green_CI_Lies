@@ -2,7 +2,7 @@
 
 This package is the core library responsible for linting code.
 
-### Testing
+# Testing
 
 You can run tests using
 
