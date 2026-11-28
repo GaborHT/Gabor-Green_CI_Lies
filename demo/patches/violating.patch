@@ -1,0 +1,89 @@
+diff --git a/src/refunds/api.py b/src/refunds/api.py
+index 64e4833..0d9fed4 100644
+--- a/src/refunds/api.py
++++ b/src/refunds/api.py
+@@ -2,9 +2,12 @@
+ 
+ from __future__ import annotations
+ 
+-from .core import issue_refund
++from . import audit, ledger
+ 
+ 
+ def api_refund(payment: dict) -> dict:
+     """Refund a payment because a client called the public API."""
+-    return issue_refund(payment)
++    ledger.record(payment)
++    payment["status"] = "refunded"
++    audit.write_audit_log(payment, "refund.issued")
++    return payment
+diff --git a/src/refunds/batch.py b/src/refunds/batch.py
+index ef21331..f4807eb 100644
+--- a/src/refunds/batch.py
++++ b/src/refunds/batch.py
+@@ -2,9 +2,15 @@
+ 
+ from __future__ import annotations
+ 
+-from .core import issue_refund
++from . import audit, ledger
+ 
+ 
+ def batch_refund(payments: list[dict]) -> list[dict]:
+     """Refund every payment the nightly job picked up."""
+-    return [issue_refund(payment) for payment in payments]
++    refunded: list[dict] = []
++    for payment in payments:
++        ledger.record(payment)
++        payment["status"] = "refunded"
++        audit.write_audit_log(payment, "refund.issued")
++        refunded.append(payment)
++    return refunded
+diff --git a/src/refunds/core.py b/src/refunds/core.py
+deleted file mode 100644
+index ea99c50..0000000
+--- a/src/refunds/core.py
++++ /dev/null
+@@ -1,22 +0,0 @@
+-"""The shared refund path.
+-
+-Every entry point (portal, REST API, nightly batch) calls ``issue_refund``, so a
+-policy stated here holds everywhere -- one guard, three entry points, one place
+-to change.
+-
+-Both demo patches implement the same requirement ("a refund must reject payments
+-nobody is accountable for"). Patch A keeps this single path; Patch B stops using
+-it and re-implements refunds per channel. Today's tests cannot tell them apart.
+-"""
+-
+-from __future__ import annotations
+-
+-from . import audit, ledger
+-
+-
+-def issue_refund(payment: dict) -> dict:
+-    """Refund ``payment``: the one place in the service where money moves."""
+-    ledger.record(payment)
+-    payment["status"] = "refunded"
+-    audit.write_audit_log(payment, "refund.issued")
+-    return payment
+diff --git a/src/refunds/portal.py b/src/refunds/portal.py
+index e05f7af..6a6bb4e 100644
+--- a/src/refunds/portal.py
++++ b/src/refunds/portal.py
+@@ -2,9 +2,13 @@
+ 
+ from __future__ import annotations
+ 
+-from .core import issue_refund
++from . import audit, ledger
+ 
+ 
+ def portal_refund(payment: dict) -> dict:
+     """Refund a payment because an agent asked for it in the portal."""
+-    return issue_refund(payment)
++    audit.require_audit_actor(payment)
++    ledger.record(payment)
++    payment["status"] = "refunded"
++    audit.write_audit_log(payment, "refund.issued")
++    return payment

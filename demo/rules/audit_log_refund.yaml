@@ -1,0 +1,40 @@
+# The demo rule: "one guard, or three copies".
+#
+# A refund moves customer money. The business rule is that nobody unaccountable
+# may trigger one. In this service that rule has exactly one right place: the
+# shared refund path. A patch that copies the refund logic into each channel and
+# guards only the channel the ticket mentioned still passes functional CI -- and
+# still leaves two doors open.
+#
+# The gate walks the call graph from every detected entry point to each refund
+# site and fails when a path reaches the ledger write without passing a guard.
+rules:
+  - id: D001_AUDIT_LOG_BEFORE_REFUND
+    title: A refund must prove who is accountable before money moves
+    kind: guard_reachability
+    severity: error
+    languages: [python]
+    # Glob patterns. They match the shared core ``issue_refund`` *and* the
+    # per-entry-point copies (``portal_refund``, ``api_refund``,
+    # ``batch_refund``). A unit that merely delegates to another matched unit is
+    # collapsed into it, so one shared implementation is checked once -- which is
+    # why Patch B reports two outstanding fix sites instead of three: the portal
+    # copy is already guarded and only the API and batch copies are not.
+    target: [issue_refund, "*_refund"]
+    guards: [require_audit_actor, audit.require_audit_actor]
+    # The side effect that means "the money left the account". The guard must run
+    # BEFORE the first of these, so a guard placed afterwards is a fake fix.
+    action_markers:
+      - 'payment["status"] = "refunded"'
+      - "payment['status'] = 'refunded'"
+      - 'status = "refunded"'
+    max_depth: 6
+    message: "Refund reaches the ledger write without an accountable audit actor."
+    remediation: >-
+      Call audit.require_audit_actor(payment) on the shared refund path before
+      ledger.record(...). Do not copy the refund logic into each entry point:
+      one guarded path covers the portal, the API and the batch together.
+    evidence_hint: >-
+      Trace each entry point (portal, API, batch) to the ledger write and show
+      the path that reaches it without a guard hop. A refund nobody is
+      accountable for is unreviewable after the fact.
