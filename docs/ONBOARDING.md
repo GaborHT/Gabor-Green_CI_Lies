@@ -138,6 +138,22 @@ the shared refund path once; Patch B copies the flow into each entry point and
 guards only the portal. Both are green on `demo/project/tests`. The gate blocks
 B and names the two entry points whose tests cannot see the difference.
 
+### Making the block real
+
+The gate returns exit `1`; whether that stops a merge is a repository setting,
+not something the tool can assert about itself. On GitHub the `demo` and `cli`
+jobs must be **required status checks** on the protected branch, otherwise a
+red run is only a red run:
+
+```
+Settings -> Branches -> your protected branch -> Require status checks to pass
+  require: cli (quality gate), demo (green CI lies)
+```
+
+Without that, "the violating patch cannot be merged" is a claim about the tool,
+not about the repository. With it, the exit code and the merge button are the
+same fact.
+
 ## Trying it on the example fixtures
 
 `examples/` holds inputs, not runnable apps: point the CLI at them. From the
