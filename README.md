@@ -1,2 +1,3 @@
-# G-bor---Green-CI-Lies
+# Gábor--Green-CI-Lies
+
 Static analysis tool
