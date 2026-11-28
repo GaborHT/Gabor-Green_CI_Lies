@@ -1,0 +1,29 @@
+{
+	"version": 1,
+	"hooks": {
+		"preToolUse": [
+			{
+				"type": "command",
+				"command": "python3 scripts/greenci_hook.py",
+				"cwd": ".",
+				"timeoutSec": 120
+			}
+		],
+		"postToolUse": [
+			{
+				"type": "command",
+				"command": "python3 scripts/greenci_hook.py",
+				"cwd": ".",
+				"timeoutSec": 120
+			}
+		],
+		"sessionStart": [
+			{
+				"type": "command",
+				"command": "python3 scripts/greenci_hook.py",
+				"cwd": ".",
+				"timeoutSec": 30
+			}
+		]
+	}
+}

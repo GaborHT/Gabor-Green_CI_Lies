@@ -10,3 +10,8 @@ venv/
 .mypy_cache/
 .ruff_cache/
 *.sarif
+
+# Per-machine state written by scripts/greenci_hook.py (VS Code agent hook).
+# It records which findings already existed when the hook first ran, so an agent
+# is judged only on what it introduces. Delete it to re-baseline from scratch.
+.greenci-hook-baseline.json
