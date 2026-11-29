@@ -1,0 +1,20 @@
+<coverage line-rate="0.75" version="7.0">
+  <packages>
+    <package name="refunds">
+      <classes>
+        <class name="core" filename="src/refunds/core.py">
+          <lines>
+            <line number="12" hits="3"/>
+            <line number="13" hits="0"/>
+            <line number="14" hits="1"/>
+          </lines>
+        </class>
+        <class name="portal" filename="src/refunds/portal.py">
+          <lines>
+            <line number="20" hits="2"/>
+          </lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>

@@ -1,0 +1,10 @@
+<coverage version="1">
+  <file path="src/refunds/core.py">
+    <lineToCover lineNumber="12" covered="true"/>
+    <lineToCover lineNumber="13" covered="false"/>
+    <lineToCover lineNumber="14" covered="true"/>
+  </file>
+  <file path="src/refunds/portal.py">
+    <lineToCover lineNumber="20" covered="true"/>
+  </file>
+</coverage>
