@@ -30,6 +30,13 @@ EXIT_ERROR = 2
 _SEVERITY_ICON = {"error": "ERROR", "warning": "WARN ", "info": "INFO "}
 
 
+def _non_negative_int(value: str) -> int:
+    parsed = int(value)
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be zero or greater")
+    return parsed
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="greenci",
@@ -61,7 +68,7 @@ def _build_parser() -> argparse.ArgumentParser:
     lint.add_argument("--format", choices=("text", "json", "sarif"), default="text", help="output format (default: text)")
     lint.add_argument("--output", type=Path, default=None, help="write the report to a file instead of stdout")
     lint.add_argument("--quiet", action="store_true", help="print nothing on success; findings are still reported")
-    lint.add_argument("--max-findings", type=int, default=0, metavar="N", help="truncate listing after N findings (0 = all); the exit code is unaffected")
+    lint.add_argument("--max-findings", type=_non_negative_int, default=0, metavar="N", help="truncate listing after N findings (0 = all); the exit code is unaffected")
 
     explain = sub.add_parser("explain", help="show one rule and every finding it produced")
     explain.add_argument("--rule", required=True, help="rule id, e.g. S001_SHIPPING_LABEL")
