@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "VS Code agent hook that pauses or blocks an edit introducing a greenci finding"
 readme = "README.md"
 authors = [
-    { name = "hydro63", email = "peter.hudak.63nn@gmail.com" }
+    { name = "hydro63", email = "peter.hudak@student.tuke.sk" }
 ]
 requires-python = ">=3.14.5"
 # The hook shells out to `cli` and imports `core.engine` in-process when it can

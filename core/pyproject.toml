@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Deterministic linting engine: the greenci quality gate without a UI"
 readme = "README.md"
 authors = [
-    { name = "hydro63", email = "peter.hudak.63nn@gmail.com" }
+    { name = "hydro63", email = "peter.hudak@student.tuke.sk" }
 ]
 requires-python = ">=3.14.5"
 dependencies = [
