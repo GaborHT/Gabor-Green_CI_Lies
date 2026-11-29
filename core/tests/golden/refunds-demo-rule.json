@@ -1,0 +1,109 @@
+{
+  "digest": "ec614f9348841422",
+  "engine_name": "greenci-ast",
+  "engine_version": "1.0.0",
+  "fixture": "demo/project/src",
+  "payload": {
+    "findings": [
+      {
+        "confidence": "exact",
+        "fix_site": "refunds/core.py:17 issue_refund()",
+        "language": "python",
+        "line": 10,
+        "message": "Refund reaches the ledger write without an accountable audit actor. Unprotected path from api_refund(): api_refund -> issue_refund.",
+        "path": "refunds/api.py",
+        "remediation": "Call audit.require_audit_actor(payment) on the shared refund path before ledger.record(...). Do not copy the refund logic into each entry point: one guarded path covers the portal, the API and the batch together.",
+        "rule_id": "D001_AUDIT_LOG_BEFORE_REFUND",
+        "severity": "error",
+        "snippet": [
+          "def api_refund(payment: dict) -> dict:",
+          "    \"\"\"Refund a payment because a client called the public API.\"\"\"",
+          "    return issue_refund(payment)"
+        ],
+        "trace": [
+          "refunds/api.py:8 api_refund()",
+          "refunds/core.py:17 issue_refund()"
+        ],
+        "unit": "api_refund"
+      },
+      {
+        "confidence": "exact",
+        "fix_site": "refunds/core.py:17 issue_refund()",
+        "language": "python",
+        "line": 10,
+        "message": "Refund reaches the ledger write without an accountable audit actor. Unprotected path from batch_refund(): batch_refund -> issue_refund.",
+        "path": "refunds/batch.py",
+        "remediation": "Call audit.require_audit_actor(payment) on the shared refund path before ledger.record(...). Do not copy the refund logic into each entry point: one guarded path covers the portal, the API and the batch together.",
+        "rule_id": "D001_AUDIT_LOG_BEFORE_REFUND",
+        "severity": "error",
+        "snippet": [
+          "def batch_refund(payments: list[dict]) -> list[dict]:",
+          "    \"\"\"Refund every payment the nightly job picked up.\"\"\"",
+          "    return [issue_refund(payment) for payment in payments]"
+        ],
+        "trace": [
+          "refunds/batch.py:8 batch_refund()",
+          "refunds/core.py:17 issue_refund()"
+        ],
+        "unit": "batch_refund"
+      },
+      {
+        "confidence": "exact",
+        "fix_site": "refunds/core.py:17 issue_refund()",
+        "language": "python",
+        "line": 10,
+        "message": "Refund reaches the ledger write without an accountable audit actor. Unprotected path from portal_refund(): portal_refund -> issue_refund.",
+        "path": "refunds/portal.py",
+        "remediation": "Call audit.require_audit_actor(payment) on the shared refund path before ledger.record(...). Do not copy the refund logic into each entry point: one guarded path covers the portal, the API and the batch together.",
+        "rule_id": "D001_AUDIT_LOG_BEFORE_REFUND",
+        "severity": "error",
+        "snippet": [
+          "def portal_refund(payment: dict) -> dict:",
+          "    \"\"\"Refund a payment because an agent asked for it in the portal.\"\"\"",
+          "    return issue_refund(payment)"
+        ],
+        "trace": [
+          "refunds/portal.py:8 portal_refund()",
+          "refunds/core.py:17 issue_refund()"
+        ],
+        "unit": "portal_refund"
+      }
+    ],
+    "reproducibility": {
+      "files_scanned": [
+        "refunds/__init__.py",
+        "refunds/api.py",
+        "refunds/audit.py",
+        "refunds/batch.py",
+        "refunds/core.py",
+        "refunds/ledger.py",
+        "refunds/portal.py"
+      ],
+      "files_skipped": [],
+      "parse_errors": [],
+      "rule_ids": [
+        "D001_AUDIT_LOG_BEFORE_REFUND"
+      ],
+      "rules_digest": "e47bf4b581a28124",
+      "units_analyzed": 9
+    },
+    "schema": "greenci.report/1",
+    "summary": {
+      "counts": {
+        "error": 3,
+        "info": 0,
+        "warning": 0
+      },
+      "failed": true,
+      "fix_sites": [
+        "refunds/core.py:17 issue_refund()"
+      ]
+    },
+    "tool": {
+      "engine": "greenci-ast",
+      "engine_version": "1.0.0",
+      "name": "greenci"
+    }
+  },
+  "rules": "demo/rules"
+}

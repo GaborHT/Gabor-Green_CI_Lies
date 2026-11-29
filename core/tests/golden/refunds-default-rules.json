@@ -1,0 +1,45 @@
+{
+  "digest": "39b6d0aefe8f1009",
+  "engine_name": "greenci-ast",
+  "engine_version": "1.0.0",
+  "fixture": "demo/project/src",
+  "payload": {
+    "findings": [],
+    "reproducibility": {
+      "files_scanned": [
+        "refunds/__init__.py",
+        "refunds/api.py",
+        "refunds/audit.py",
+        "refunds/batch.py",
+        "refunds/core.py",
+        "refunds/ledger.py",
+        "refunds/portal.py"
+      ],
+      "files_skipped": [],
+      "parse_errors": [],
+      "rule_ids": [
+        "S001_SHIPPING_LABEL",
+        "S002_SINGLE_DISPATCH_SOURCE",
+        "S003_NO_DIRECT_DISPATCH_BYPASS"
+      ],
+      "rules_digest": "2be20bfadf3ef280",
+      "units_analyzed": 9
+    },
+    "schema": "greenci.report/1",
+    "summary": {
+      "counts": {
+        "error": 0,
+        "info": 0,
+        "warning": 0
+      },
+      "failed": false,
+      "fix_sites": []
+    },
+    "tool": {
+      "engine": "greenci-ast",
+      "engine_version": "1.0.0",
+      "name": "greenci"
+    }
+  },
+  "rules": "default"
+}

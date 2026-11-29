@@ -1,0 +1,39 @@
+{
+  "digest": "8d950c287d295fc5",
+  "engine_name": "greenci-ast",
+  "engine_version": "1.0.0",
+  "fixture": "examples/patch-a/src",
+  "payload": {
+    "findings": [],
+    "reproducibility": {
+      "files_scanned": [
+        "app.py"
+      ],
+      "files_skipped": [],
+      "parse_errors": [],
+      "rule_ids": [
+        "S001_SHIPPING_LABEL",
+        "S002_SINGLE_DISPATCH_SOURCE",
+        "S003_NO_DIRECT_DISPATCH_BYPASS"
+      ],
+      "rules_digest": "2be20bfadf3ef280",
+      "units_analyzed": 5
+    },
+    "schema": "greenci.report/1",
+    "summary": {
+      "counts": {
+        "error": 0,
+        "info": 0,
+        "warning": 0
+      },
+      "failed": false,
+      "fix_sites": []
+    },
+    "tool": {
+      "engine": "greenci-ast",
+      "engine_version": "1.0.0",
+      "name": "greenci"
+    }
+  },
+  "rules": "default"
+}

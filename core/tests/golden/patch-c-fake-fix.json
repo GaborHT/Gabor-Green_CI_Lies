@@ -1,0 +1,62 @@
+{
+  "digest": "28f68c886f9a9dde",
+  "engine_name": "greenci-ast",
+  "engine_version": "1.0.0",
+  "fixture": "examples/patch-c-fake-fix/src",
+  "payload": {
+    "findings": [
+      {
+        "confidence": "exact",
+        "fix_site": "app.py:20 dispatch()",
+        "language": "python",
+        "line": 27,
+        "message": "Order dispatched without verifying a shipping label exists. Unprotected path from api_dispatch(): api_dispatch -> dispatch.",
+        "path": "app.py",
+        "remediation": "Call a shipping-label guard before dispatch inside the shared dispatch path, or add the guard to every entry point that reaches this call. Prefer one guard in the core library over three copies.",
+        "rule_id": "S001_SHIPPING_LABEL",
+        "severity": "error",
+        "snippet": [
+          "def api_dispatch(order: dict) -> dict:",
+          "    return dispatch(order)"
+        ],
+        "trace": [
+          "app.py:26 api_dispatch()",
+          "app.py:20 dispatch()"
+        ],
+        "unit": "api_dispatch"
+      }
+    ],
+    "reproducibility": {
+      "files_scanned": [
+        "app.py"
+      ],
+      "files_skipped": [],
+      "parse_errors": [],
+      "rule_ids": [
+        "S001_SHIPPING_LABEL",
+        "S002_SINGLE_DISPATCH_SOURCE",
+        "S003_NO_DIRECT_DISPATCH_BYPASS"
+      ],
+      "rules_digest": "2be20bfadf3ef280",
+      "units_analyzed": 3
+    },
+    "schema": "greenci.report/1",
+    "summary": {
+      "counts": {
+        "error": 1,
+        "info": 0,
+        "warning": 0
+      },
+      "failed": true,
+      "fix_sites": [
+        "app.py:20 dispatch()"
+      ]
+    },
+    "tool": {
+      "engine": "greenci-ast",
+      "engine_version": "1.0.0",
+      "name": "greenci"
+    }
+  },
+  "rules": "default"
+}

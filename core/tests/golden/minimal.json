@@ -1,0 +1,85 @@
+{
+  "digest": "5847f1f2704a0685",
+  "engine_name": "greenci-ast",
+  "engine_version": "1.0.0",
+  "fixture": "examples/minimal",
+  "payload": {
+    "findings": [
+      {
+        "confidence": "exact",
+        "fix_site": "bad.py:1 dispatch()",
+        "language": "python",
+        "line": 7,
+        "message": "Order dispatched without verifying a shipping label exists. Unprotected path from api_dispatch(): api_dispatch -> dispatch.",
+        "path": "bad.py",
+        "remediation": "Call a shipping-label guard before dispatch inside the shared dispatch path, or add the guard to every entry point that reaches this call. Prefer one guard in the core library over three copies.",
+        "rule_id": "S001_SHIPPING_LABEL",
+        "severity": "error",
+        "snippet": [
+          "def api_dispatch(order):",
+          "    return dispatch(order)"
+        ],
+        "trace": [
+          "bad.py:6 api_dispatch()",
+          "bad.py:1 dispatch()"
+        ],
+        "unit": "api_dispatch"
+      },
+      {
+        "confidence": "exact",
+        "fix_site": "returns.py:22 returns_dispatch()",
+        "language": "python",
+        "line": 22,
+        "message": "Order dispatched without verifying a shipping label exists. Unprotected path from returns_dispatch(): returns_dispatch.",
+        "path": "returns.py",
+        "remediation": "Call a shipping-label guard before dispatch inside the shared dispatch path, or add the guard to every entry point that reaches this call. Prefer one guard in the core library over three copies.",
+        "rule_id": "S001_SHIPPING_LABEL",
+        "severity": "error",
+        "snippet": [
+          "def returns_dispatch(order: dict, reason: str) -> dict:",
+          "    \"\"\"Re-release a returned order to the warehouse queue.\"\"\"",
+          "    order[\"return_reason\"] = reason"
+        ],
+        "trace": [
+          "returns.py:22 returns_dispatch()"
+        ],
+        "unit": "returns_dispatch"
+      }
+    ],
+    "reproducibility": {
+      "files_scanned": [
+        "bad.py",
+        "good.py",
+        "returns.py"
+      ],
+      "files_skipped": [],
+      "parse_errors": [],
+      "rule_ids": [
+        "S001_SHIPPING_LABEL",
+        "S002_SINGLE_DISPATCH_SOURCE",
+        "S003_NO_DIRECT_DISPATCH_BYPASS"
+      ],
+      "rules_digest": "2be20bfadf3ef280",
+      "units_analyzed": 6
+    },
+    "schema": "greenci.report/1",
+    "summary": {
+      "counts": {
+        "error": 2,
+        "info": 0,
+        "warning": 0
+      },
+      "failed": true,
+      "fix_sites": [
+        "bad.py:1 dispatch()",
+        "returns.py:22 returns_dispatch()"
+      ]
+    },
+    "tool": {
+      "engine": "greenci-ast",
+      "engine_version": "1.0.0",
+      "name": "greenci"
+    }
+  },
+  "rules": "default"
+}

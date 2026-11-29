@@ -1,0 +1,83 @@
+{
+  "digest": "bbffe6ad81f88edd",
+  "engine_name": "greenci-ast",
+  "engine_version": "1.0.0",
+  "fixture": "examples/patch-b/src",
+  "payload": {
+    "findings": [
+      {
+        "confidence": "exact",
+        "fix_site": "app.py:28 api_dispatch()",
+        "language": "python",
+        "line": 28,
+        "message": "Order dispatched without verifying a shipping label exists. Unprotected path from api_dispatch(): api_dispatch.",
+        "path": "app.py",
+        "remediation": "Call a shipping-label guard before dispatch inside the shared dispatch path, or add the guard to every entry point that reaches this call. Prefer one guard in the core library over three copies.",
+        "rule_id": "S001_SHIPPING_LABEL",
+        "severity": "error",
+        "snippet": [
+          "def api_dispatch(order: dict) -> dict:",
+          "    \"\"\"Entry point: REST API -- guard missing.\"\"\"",
+          "    order[\"status\"] = \"dispatched\""
+        ],
+        "trace": [
+          "app.py:28 api_dispatch()"
+        ],
+        "unit": "api_dispatch"
+      },
+      {
+        "confidence": "exact",
+        "fix_site": "app.py:35 batch_dispatch()",
+        "language": "python",
+        "line": 35,
+        "message": "Order dispatched without verifying a shipping label exists. Unprotected path from batch_dispatch(): batch_dispatch.",
+        "path": "app.py",
+        "remediation": "Call a shipping-label guard before dispatch inside the shared dispatch path, or add the guard to every entry point that reaches this call. Prefer one guard in the core library over three copies.",
+        "rule_id": "S001_SHIPPING_LABEL",
+        "severity": "error",
+        "snippet": [
+          "def batch_dispatch(orders: list[dict]) -> list[dict]:",
+          "    \"\"\"Entry point: nightly batch job -- guard missing.\"\"\"",
+          "    results = []"
+        ],
+        "trace": [
+          "app.py:35 batch_dispatch()"
+        ],
+        "unit": "batch_dispatch"
+      }
+    ],
+    "reproducibility": {
+      "files_scanned": [
+        "app.py"
+      ],
+      "files_skipped": [],
+      "parse_errors": [],
+      "rule_ids": [
+        "S001_SHIPPING_LABEL",
+        "S002_SINGLE_DISPATCH_SOURCE",
+        "S003_NO_DIRECT_DISPATCH_BYPASS"
+      ],
+      "rules_digest": "2be20bfadf3ef280",
+      "units_analyzed": 4
+    },
+    "schema": "greenci.report/1",
+    "summary": {
+      "counts": {
+        "error": 2,
+        "info": 0,
+        "warning": 0
+      },
+      "failed": true,
+      "fix_sites": [
+        "app.py:28 api_dispatch()",
+        "app.py:35 batch_dispatch()"
+      ]
+    },
+    "tool": {
+      "engine": "greenci-ast",
+      "engine_version": "1.0.0",
+      "name": "greenci"
+    }
+  },
+  "rules": "default"
+}

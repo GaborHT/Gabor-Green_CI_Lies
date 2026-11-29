@@ -1,0 +1,126 @@
+{
+  "digest": "f9169112ee6869f6",
+  "engine_name": "greenci-ast",
+  "engine_version": "1.0.0",
+  "fixture": "examples/multilang",
+  "payload": {
+    "findings": [
+      {
+        "confidence": "heuristic",
+        "fix_site": "java/OrderController.java:20 apiDispatch()",
+        "language": "java",
+        "line": 20,
+        "message": "Order dispatched without verifying a shipping label exists. Unprotected path from controller apiDispatch(): apiDispatch.",
+        "path": "java/OrderController.java",
+        "remediation": "Call a shipping-label guard before dispatch inside the shared dispatch path, or add the guard to every entry point that reaches this call. Prefer one guard in the core library over three copies.",
+        "rule_id": "S001_SHIPPING_LABEL",
+        "severity": "error",
+        "snippet": [
+          "    public Order apiDispatch(Order order) {",
+          "        order.setStatus(DISPATCHED);",
+          "        return order;"
+        ],
+        "trace": [
+          "java/OrderController.java:20 apiDispatch()"
+        ],
+        "unit": "apiDispatch"
+      },
+      {
+        "confidence": "heuristic",
+        "fix_site": "java/OrderController.java:25 batchDispatch()",
+        "language": "java",
+        "line": 25,
+        "message": "Order dispatched without verifying a shipping label exists. Unprotected path from controller batchDispatch(): batchDispatch.",
+        "path": "java/OrderController.java",
+        "remediation": "Call a shipping-label guard before dispatch inside the shared dispatch path, or add the guard to every entry point that reaches this call. Prefer one guard in the core library over three copies.",
+        "rule_id": "S001_SHIPPING_LABEL",
+        "severity": "error",
+        "snippet": [
+          "    public List<Order> batchDispatch(List<Order> orders) {",
+          "        for (Order order : orders) {",
+          "            order.setStatus(DISPATCHED);"
+        ],
+        "trace": [
+          "java/OrderController.java:25 batchDispatch()"
+        ],
+        "unit": "batchDispatch"
+      },
+      {
+        "confidence": "heuristic",
+        "fix_site": "typescript/app.ts:18 apiDispatch()",
+        "language": "typescript",
+        "line": 18,
+        "message": "Order dispatched without verifying a shipping label exists. Unprotected path from apiDispatch(): apiDispatch.",
+        "path": "typescript/app.ts",
+        "remediation": "Call a shipping-label guard before dispatch inside the shared dispatch path, or add the guard to every entry point that reaches this call. Prefer one guard in the core library over three copies.",
+        "rule_id": "S001_SHIPPING_LABEL",
+        "severity": "error",
+        "snippet": [
+          "export function apiDispatch(order: Order): Order {",
+          "  order.status = \"dispatched\";",
+          "  return order;"
+        ],
+        "trace": [
+          "typescript/app.ts:18 apiDispatch()"
+        ],
+        "unit": "apiDispatch"
+      },
+      {
+        "confidence": "heuristic",
+        "fix_site": "typescript/app.ts:23 batchDispatch()",
+        "language": "typescript",
+        "line": 23,
+        "message": "Order dispatched without verifying a shipping label exists. Unprotected path from batchDispatch(): batchDispatch.",
+        "path": "typescript/app.ts",
+        "remediation": "Call a shipping-label guard before dispatch inside the shared dispatch path, or add the guard to every entry point that reaches this call. Prefer one guard in the core library over three copies.",
+        "rule_id": "S001_SHIPPING_LABEL",
+        "severity": "error",
+        "snippet": [
+          "export function batchDispatch(orders: Order[]): Order[] {",
+          "  for (const order of orders) {",
+          "    order.status = \"dispatched\";"
+        ],
+        "trace": [
+          "typescript/app.ts:23 batchDispatch()"
+        ],
+        "unit": "batchDispatch"
+      }
+    ],
+    "reproducibility": {
+      "files_scanned": [
+        "java/OrderController.java",
+        "typescript/app.ts"
+      ],
+      "files_skipped": [],
+      "parse_errors": [],
+      "rule_ids": [
+        "S001_SHIPPING_LABEL",
+        "S002_SINGLE_DISPATCH_SOURCE",
+        "S003_NO_DIRECT_DISPATCH_BYPASS"
+      ],
+      "rules_digest": "2be20bfadf3ef280",
+      "units_analyzed": 8
+    },
+    "schema": "greenci.report/1",
+    "summary": {
+      "counts": {
+        "error": 4,
+        "info": 0,
+        "warning": 0
+      },
+      "failed": true,
+      "fix_sites": [
+        "java/OrderController.java:20 apiDispatch()",
+        "java/OrderController.java:25 batchDispatch()",
+        "typescript/app.ts:18 apiDispatch()",
+        "typescript/app.ts:23 batchDispatch()"
+      ]
+    },
+    "tool": {
+      "engine": "greenci-ast",
+      "engine_version": "1.0.0",
+      "name": "greenci"
+    }
+  },
+  "rules": "default"
+}
