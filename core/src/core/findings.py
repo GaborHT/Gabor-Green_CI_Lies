@@ -3,6 +3,23 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Iterable
+
+SEVERITIES = ("error", "warning", "info")
+
+
+def severity_counts(findings: Iterable[Finding]) -> dict[str, int]:
+    """Count findings per severity, including the severities that are absent.
+
+    The single implementation, called by :meth:`Report.severity_counts` and by the
+    external-scanner summary in ``cli.external``. Duplicating this counting loop
+    was caught by the gate's own ``S002_SINGLE_DISPATCH_SOURCE`` rule -- which is
+    the rule working exactly as advertised: the third copy would have drifted.
+    """
+    counts = dict.fromkeys(SEVERITIES, 0)
+    for finding in findings:
+        counts[finding.severity] = counts.get(finding.severity, 0) + 1
+    return counts
 
 
 @dataclass(frozen=True)
@@ -52,10 +69,7 @@ class Report:
     meta: ScanMeta | None = None
 
     def severity_counts(self) -> dict[str, int]:
-        counts = {"error": 0, "warning": 0, "info": 0}
-        for finding in self.findings:
-            counts[finding.severity] = counts.get(finding.severity, 0) + 1
-        return counts
+        return severity_counts(self.findings)
 
     def sorted_findings(self) -> list[Finding]:
         return sorted(self.findings, key=lambda f: f.sort_key)

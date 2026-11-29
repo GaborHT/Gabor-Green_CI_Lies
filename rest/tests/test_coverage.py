@@ -10,13 +10,13 @@ reporting *unknown* as *not executed*, and silently resolving an ambiguous match
 from __future__ import annotations
 
 import json
-import textwrap
 from pathlib import Path
 
 import pytest
 
 from core.engine import Engine
 from rest.app import EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, evidence_payload, lint_payload
+from support import RULE_ID, write_fixture
 from rest.coverage import (
     COBERTURA,
     SONAR_GENERIC,
@@ -28,31 +28,6 @@ from rest.coverage import (
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-
-RULE_ID = "S001_SHIPPING_LABEL"
-
-BAD_DISPATCH = """
-def require_shipping_label(order):
-    if not order.get("shipping_label"):
-        raise ValueError("no shipping label")
-
-
-def dispatch(order):
-    order["status"] = "dispatched"
-    return order
-
-
-def api_dispatch(order):
-    return dispatch(order)
-"""
-
-
-def _write(root: Path, source: str = BAD_DISPATCH) -> Path:
-    root.mkdir(parents=True, exist_ok=True)
-    target = root / "app.py"
-    target.write_text(textwrap.dedent(source), encoding="utf-8")
-    return target
-
 
 def _map(*files: FileCoverage, fmt: str = COBERTURA, digest: str = "0" * 16) -> CoverageMap:
     return CoverageMap(fmt=fmt, digest=digest, files=tuple(sorted(files, key=lambda f: f.path)))
@@ -200,7 +175,7 @@ def test_absolute_and_relative_paths_meet():
 # --------------------------------------------------------------------------- #
 def _evidence_for(tmp_path: Path, coverage_xml: str) -> dict:
     root = tmp_path / "src"
-    _write(root)
+    write_fixture(root)
     code, document = evidence_payload(
         {"path": str(root), "coverage": coverage_xml}
     )
@@ -216,7 +191,7 @@ def _finding_line(root: Path) -> int:
 
 def test_covered_line_is_reported_as_covered(tmp_path):
     root = tmp_path / "src"
-    _write(root)
+    write_fixture(root)
     line = _finding_line(root)
 
     document = _evidence_for(
@@ -329,7 +304,7 @@ def test_does_not_discriminate_only_when_every_fix_site_was_covered():
 def test_coverage_does_not_change_the_decision(tmp_path):
     """Same scan, with and without coverage: identical report and exit code."""
     root = tmp_path / "src"
-    _write(root)
+    write_fixture(root)
     coverage_path = tmp_path / "coverage.xml"
     coverage_path.write_text(
         '<coverage version="1"><file path="app.py">'
@@ -353,7 +328,7 @@ def test_coverage_does_not_change_the_decision(tmp_path):
 def test_coverage_cannot_turn_a_violation_green(tmp_path):
     """A fully-covered violation is still a violation."""
     root = tmp_path / "src"
-    _write(root)
+    write_fixture(root)
     lines = "".join(
         f'<lineToCover lineNumber="{n}" covered="true"/>' for n in range(1, 30)
     )
@@ -383,7 +358,7 @@ def test_coverage_cannot_turn_a_clean_tree_red(tmp_path):
         return dispatch(order)
     """
     root = tmp_path / "src"
-    _write(root, clean)
+    write_fixture(root, clean)
 
     code, document = evidence_payload(
         {"path": str(root), "coverage": '<coverage version="1"><file path="app.py">'
@@ -399,7 +374,7 @@ def test_coverage_cannot_turn_a_clean_tree_red(tmp_path):
 # --------------------------------------------------------------------------- #
 def test_two_identical_calls_produce_identical_bytes(tmp_path):
     root = tmp_path / "src"
-    _write(root)
+    write_fixture(root)
     payload = {
         "path": str(root),
         "coverage_path": str(FIXTURES / "sonar-coverage.xml"),
@@ -415,7 +390,7 @@ def test_two_identical_calls_produce_identical_bytes(tmp_path):
 
 def test_evidence_carries_no_floats_or_timestamps(tmp_path):
     root = tmp_path / "src"
-    _write(root)
+    write_fixture(root)
 
     _, document = evidence_payload(
         {"path": str(root), "coverage_path": str(FIXTURES / "cobertura.xml")}
@@ -440,7 +415,7 @@ def test_evidence_carries_no_floats_or_timestamps(tmp_path):
 # --------------------------------------------------------------------------- #
 def test_both_coverage_sources_is_a_400(tmp_path):
     root = tmp_path / "src"
-    _write(root)
+    write_fixture(root)
 
     code, document = evidence_payload(
         {"path": str(root), "coverage": "<coverage/>", "coverage_path": "x.xml"}
@@ -452,7 +427,7 @@ def test_both_coverage_sources_is_a_400(tmp_path):
 
 def test_no_coverage_source_is_a_400(tmp_path):
     root = tmp_path / "src"
-    _write(root)
+    write_fixture(root)
 
     code, document = evidence_payload({"path": str(root)})
 
@@ -462,7 +437,7 @@ def test_no_coverage_source_is_a_400(tmp_path):
 
 def test_missing_coverage_file_names_the_path(tmp_path):
     root = tmp_path / "src"
-    _write(root)
+    write_fixture(root)
     missing = tmp_path / "absent.xml"
 
     code, document = evidence_payload(
@@ -475,7 +450,7 @@ def test_missing_coverage_file_names_the_path(tmp_path):
 
 def test_malformed_coverage_is_a_400_not_a_traceback(tmp_path):
     root = tmp_path / "src"
-    _write(root)
+    write_fixture(root)
 
     code, document = evidence_payload(
         {"path": str(root), "coverage_path": str(FIXTURES / "malformed.xml")}
@@ -499,7 +474,7 @@ def test_evidence_still_validates_the_scan_payload(tmp_path):
 
 def test_inline_coverage_parses_like_a_file(tmp_path):
     root = tmp_path / "src"
-    _write(root)
+    write_fixture(root)
     inline = (FIXTURES / "sonar-coverage.xml").read_text(encoding="utf-8")
 
     from_file = evidence_payload(

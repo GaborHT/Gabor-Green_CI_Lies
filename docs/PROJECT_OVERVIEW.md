@@ -113,7 +113,10 @@ core/
 cli/
   src/cli/
     cli.py          argparse surface, exit codes, text/json/sarif renderers
+    external.py     the combined document: composition without loss of evidence
+    adapters/       one module per external scanner, imported lazily
     __main__.py     `python -m cli`
+  tests/            CLI contract: exit codes, output formats, argument handling
   tests/            CLI contract: exit codes, output formats, argument handling
 rest/
   src/rest/
@@ -134,6 +137,13 @@ docs/               onboarding, this overview
 The split is what keeps the engine reusable: `core` imports neither `cli` nor
 `rest`, so the analysis can be tested, embedded or served without a command
 line. The renderers and the exit-code contract live with the CLI that owns them.
+
+`cli` is also the **composition layer**: it is the only package that can combine
+the engine's verdict with a third-party scanner's (`--external`), because it owns
+the exit code. Composing lives there for the same reason the analysis does not:
+the engine stays ignorant of other tools, and the combined decision is asserted
+against a contract (`greenci.combined/1`) rather than emerging from wherever the
+last `if` happened to sit.
 
 ## Where coverage tools fit
 

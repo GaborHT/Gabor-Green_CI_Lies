@@ -8,6 +8,12 @@ Exit codes are stable API:
 
 ``--format json`` emits a self-describing document with the engine version,
 rules digest and file manifest, so a reviewer can reproduce the decision.
+
+This module is also where the decision is *composed*: with ``--external`` the
+engine's verdict and a third-party scanner's are combined into a single
+``greenci.combined/1`` document. Composition lives here because the exit code
+does -- the engine stays unaware that other tools exist, and an external finding
+can only ever add a failure, never clear one.
 """
 
 from __future__ import annotations
@@ -22,6 +28,16 @@ from core import ENGINE_NAME, ENGINE_VERSION, __version__, report_to_json
 from core.engine import Engine
 from core.findings import Finding, Report
 from core.rules import RULES_DIR, Rule, RuleError, load_rules, ruleset_digest
+
+from .external import (
+    SUPPORTED_TOOLS,
+    ExternalRun,
+    ExternalToolError,
+    build_combined_document,
+    load_adapter,
+    parse_version_pins,
+    render_combined_json,
+)
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -49,6 +65,9 @@ def _build_parser() -> argparse.ArgumentParser:
             "  greenci lint --path src/\n"
             "  greenci lint --path src/ --format json --output report.json\n"
             "  greenci lint --path src/ --fail-on warning\n"
+            "  greenci lint --path src/ --external semgrep --external-config ext-rules/\n"
+            "  greenci lint --path src/ --external semgrep --external-config ext-rules/ \\\n"
+            "      --expect-external-version semgrep==1.187.0\n"
             "  greenci explain --rule S001_SHIPPING_LABEL --path src/\n"
             "  greenci list-rules\n"
             "  greenci version\n\n"
@@ -69,6 +88,29 @@ def _build_parser() -> argparse.ArgumentParser:
     lint.add_argument("--output", type=Path, default=None, help="write the report to a file instead of stdout")
     lint.add_argument("--quiet", action="store_true", help="print nothing on success; findings are still reported")
     lint.add_argument("--max-findings", type=_non_negative_int, default=0, metavar="N", help="truncate listing after N findings (0 = all); the exit code is unaffected")
+    lint.add_argument(
+        "--external",
+        action="append",
+        default=[],
+        choices=SUPPORTED_TOOLS,
+        metavar="TOOL",
+        help=f"also run an external scanner and merge its findings (repeatable; choices: {', '.join(SUPPORTED_TOOLS)})",
+    )
+    lint.add_argument(
+        "--external-config",
+        action="append",
+        default=[],
+        type=Path,
+        metavar="PATH",
+        help="rule set for the external tool (repeatable; separate from --rules)",
+    )
+    lint.add_argument(
+        "--expect-external-version",
+        action="append",
+        default=[],
+        metavar="TOOL==VERSION",
+        help="fail with exit 2 if a tool's version differs (repeatable); how CI pins determinism",
+    )
 
     explain = sub.add_parser("explain", help="show one rule and every finding it produced")
     explain.add_argument("--rule", required=True, help="rule id, e.g. S001_SHIPPING_LABEL")
@@ -226,6 +268,161 @@ def _load(rules: Path | None) -> list[Rule]:
     return load_rules(rules)
 
 
+def _run_external(args: argparse.Namespace) -> list[ExternalRun]:
+    """Run every requested external scanner, or raise :class:`ExternalToolError`.
+
+    Every failure mode -- absent tool, timeout, garbage payload, unknown exit
+    code, version mismatch -- ends here as an exception, which ``cmd_lint`` turns
+    into exit ``2``. A scanner that did not run is a blind spot, and a blind spot
+    is never a pass.
+    """
+    if not args.external:
+        return []
+
+    if not args.external_config:
+        # Falling back to a registry would mean "whatever it holds today", which
+        # is the opposite of a reproducible decision.
+        raise ExternalToolError(
+            "--external needs at least one --external-config PATH; refusing to "
+            "fall back to a remote rule registry whose contents change without "
+            "notice."
+        )
+
+    pins = parse_version_pins(args.expect_external_version)
+    runs: list[ExternalRun] = []
+    for tool in args.external:
+        adapter = load_adapter(tool)
+        # Each adapter owns its own path type; the composition layer only needs
+        # to hand it a working directory and the target it will be scanned from.
+        paths = adapter.paths(
+            binary=tool,
+            cwd=Path(args.path).resolve(),
+            target=".",
+        )
+        tool_version = adapter.cached_version(tool)
+        pinned = pins.get(tool)
+        if pinned is not None and pinned != tool_version:
+            raise ExternalToolError(
+                f"{tool} version mismatch: expected {pinned!r} from "
+                f"--expect-external-version, found {tool_version!r}. Two "
+                f"different tool versions can produce two different decisions."
+            )
+        runs.append(
+            adapter.run(
+                args.external_config,
+                paths,
+                version=tool_version,
+                # ``None`` when no pin was requested -- distinct from ``False``,
+                # which would claim a check ran and failed.
+                version_pin_ok=True if pinned is not None else None,
+            )
+        )
+    return runs
+
+
+def _render_external_text(runs: list[ExternalRun], decided_by: list[str]) -> str:
+    """The ``external`` section appended to text output.
+
+    It always prints, even with zero findings: "the scanner ran and found
+    nothing" has to be distinguishable from "the scanner never ran", and an empty
+    section is the only way to show that.
+    """
+    findings = sorted(
+        (finding for run in runs for finding in run.findings),
+        key=lambda f: f.sort_key,
+    )
+    lines = ["", "external:", ""]
+    for run in runs:
+        # Three states, not two: verified, mismatched, and never checked. Printing
+        # nothing for "never checked" would read as "verified".
+        if run.version_pin_ok is None:
+            pin = "  (version not pinned)"
+        elif run.version_pin_ok:
+            pin = "  (version pinned)"
+        else:
+            pin = "  (version pin MISMATCH)"
+        lines.append(
+            f"  {run.tool} {run.tool_version} | payload {run.digest} | "
+            f"{len(run.findings)} finding(s){pin}"
+        )
+        lines.append(f"  command: {' '.join(run.command)}")
+
+    if not findings:
+        lines.append("")
+        lines.append("  no external findings")
+    else:
+        lines.append("")
+        for index, finding in enumerate(findings, start=1):
+            lines.append(
+                f"  [{index}/{len(findings)}] {_SEVERITY_ICON.get(finding.severity, finding.severity.upper())} "
+                f"{finding.rule_id}  {finding.path}:{finding.line}"
+            )
+            lines.append(f"        {finding.message}")
+            for detail in finding.detail:
+                lines.append(f"        {detail}")
+
+    lines.append("")
+    lines.append(
+        "  evidence: external only - no trace, no fix site. This scanner has no "
+        "call graph, so it cannot say which entry points reach the code."
+    )
+    lines.append(f"  decided by: {', '.join(decided_by) if decided_by else 'nothing'}")
+    return "\n".join(lines)
+
+
+def _render_sarif_with_external(report: Report, runs: list[ExternalRun]) -> str:
+    """Merge external findings into the same SARIF run.
+
+    SARIF is what gets uploaded to code scanning, so a reviewer must see both
+    sources there. There is still one driver; external rules are listed beside the
+    engine's, and every external result is marked ``evidence: external``.
+    """
+    payload = json.loads(render_sarif(report))
+    run = payload["runs"][0]
+    results = run["results"]
+
+    for external in sorted(
+        (finding for r in runs for finding in r.findings),
+        key=lambda f: f.sort_key,
+    ):
+        results.append(
+            {
+                "ruleId": external.rule_id,
+                "level": {"error": "error", "warning": "warning", "info": "note"}.get(
+                    external.severity, "error"
+                ),
+                "message": {"text": external.message},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": external.path},
+                            "region": {"startLine": max(1, external.line)},
+                        }
+                    }
+                ],
+                "properties": {
+                    # The marker that keeps an external finding from being read
+                    # as if it had reachability evidence.
+                    "evidence": "external",
+                    "tool_version": external.tool_version,
+                    "tool": external.tool,
+                },
+            }
+        )
+
+    existing = {rule["id"] for rule in run["tool"]["driver"]["rules"]}
+    for external in sorted(
+        (f for r in runs for f in r.findings), key=lambda f: f.sort_key
+    ):
+        if external.rule_id not in existing:
+            run["tool"]["driver"]["rules"].append(
+                {"id": external.rule_id, "name": external.rule_id}
+            )
+            existing.add(external.rule_id)
+
+    return json.dumps(payload, indent=2, sort_keys=True)
+
+
 def cmd_lint(args: argparse.Namespace) -> int:
     rules = _load(args.rules)
     engine = Engine(rules=rules)
@@ -236,23 +433,70 @@ def cmd_lint(args: argparse.Namespace) -> int:
         entry_points=args.entry_point,
     )
 
+    engine_failed = report.failed(args.fail_on)
+    engine_exit = EXIT_FINDINGS if engine_failed else EXIT_OK
+
+    try:
+        runs = _run_external(args)
+    except ExternalToolError as exc:
+        # Exit 2, never 1 or 0: the gate could not reach a decision, which is a
+        # different statement from "the code is clean".
+        print(f"greenci: external scanner error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+    if not runs:
+        # Compatibility guarantee: without --external the output is byte-identical
+        # to what this command produced before the option existed.
+        if args.format == "json":
+            output = render_json(report)
+        elif args.format == "sarif":
+            output = render_sarif(report)
+        else:
+            output = render_text(report, max_findings=args.max_findings, quiet=args.quiet)
+        _emit(output, args)
+        return engine_exit
+
+    external_failed = any(
+        run.failed(args.fail_on) for run in runs
+    )
+    decided_by = sorted(
+        name
+        for name, failed in (("engine", engine_failed), ("external", external_failed))
+        if failed
+    )
+    exit_code = EXIT_FINDINGS if decided_by else EXIT_OK
+
+    combined = build_combined_document(
+        json.loads(render_json(report)),
+        runs,
+        fail_on=args.fail_on,
+        engine_failed=engine_failed,
+        exit_code=exit_code,
+    )
+
     if args.format == "json":
-        output = render_json(report)
+        output = render_combined_json(combined)
     elif args.format == "sarif":
-        output = render_sarif(report)
+        output = _render_sarif_with_external(report, runs)
     else:
         output = render_text(report, max_findings=args.max_findings, quiet=args.quiet)
+        output += "\n" + _render_external_text(runs, decided_by)
 
-    if output:
-        if args.output:
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(output + "\n", encoding="utf-8")
-            if not args.quiet:
-                print(f"report written to {args.output}", file=sys.stderr)
-        else:
-            print(output)
+    _emit(output, args)
+    return exit_code
 
-    return EXIT_FINDINGS if report.failed(args.fail_on) else EXIT_OK
+
+def _emit(output: str, args: argparse.Namespace) -> None:
+    """Write the report, to a file or stdout."""
+    if not output:
+        return
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(output + "\n", encoding="utf-8")
+        if not args.quiet:
+            print(f"report written to {args.output}", file=sys.stderr)
+    else:
+        print(output)
 
 
 def cmd_explain(args: argparse.Namespace) -> int:
@@ -370,6 +614,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return handler(args)
     except RuleError as exc:
         print(f"greenci: rule error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except ExternalToolError as exc:
+        # Backstop: cmd_lint already reports these itself, so reaching here means
+        # a path we did not anticipate. Still exit 2 -- never 0 or 1.
+        print(f"greenci: external scanner error: {exc}", file=sys.stderr)
         return EXIT_ERROR
     except FileNotFoundError as exc:
         print(f"greenci: {exc}", file=sys.stderr)

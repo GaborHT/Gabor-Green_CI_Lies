@@ -8,7 +8,6 @@ the same ``greenci.report/1`` document the CLI emits.
 from __future__ import annotations
 
 import json
-import textwrap
 import threading
 import urllib.error
 import urllib.request
@@ -27,45 +26,7 @@ from rest.app import (
     lint_payload,
 )
 
-RULE_ID = "S001_SHIPPING_LABEL"
-
-BAD_DISPATCH = """
-def require_shipping_label(order):
-    if not order.get("shipping_label"):
-        raise ValueError("no shipping label")
-
-
-def dispatch(order):
-    order["status"] = "dispatched"
-    return order
-
-
-def api_dispatch(order):
-    return dispatch(order)
-"""
-
-GOOD_DISPATCH = """
-def require_shipping_label(order):
-    if not order.get("shipping_label"):
-        raise ValueError("no shipping label")
-
-
-def dispatch(order):
-    require_shipping_label(order)
-    order["status"] = "dispatched"
-    return order
-
-
-def api_dispatch(order):
-    return dispatch(order)
-"""
-
-
-def _write(root: Path, source: str) -> Path:
-    root.mkdir(parents=True, exist_ok=True)
-    target = root / "app.py"
-    target.write_text(textwrap.dedent(source), encoding="utf-8")
-    return target
+from support import BAD_DISPATCH, GOOD_DISPATCH, RULE_ID, write_fixture
 
 
 # --------------------------------------------------------------------------- #
@@ -75,7 +36,7 @@ def _write(root: Path, source: str) -> Path:
 
 def test_clean_tree_is_a_pass(tmp_path):
     root = tmp_path / "src"
-    _write(root, GOOD_DISPATCH)
+    write_fixture(root, GOOD_DISPATCH)
 
     code, document = lint_payload({"path": str(root)})
 
@@ -87,7 +48,7 @@ def test_clean_tree_is_a_pass(tmp_path):
 
 def test_violation_is_a_decision_not_a_transport_error(tmp_path):
     root = tmp_path / "src"
-    _write(root, BAD_DISPATCH)
+    write_fixture(root, BAD_DISPATCH)
 
     code, document = lint_payload({"path": str(root)})
 
@@ -100,7 +61,7 @@ def test_violation_is_a_decision_not_a_transport_error(tmp_path):
 def test_body_matches_the_cli_json_contract(tmp_path):
     """One schema, one serialiser: the two wrappers must not drift apart."""
     root = tmp_path / "src"
-    _write(root, BAD_DISPATCH)
+    write_fixture(root, BAD_DISPATCH)
 
     _, document = lint_payload({"path": str(root)})
     expected = json.loads(report_to_json(Engine().scan(root)))
@@ -125,7 +86,7 @@ def test_unknown_path_is_an_error_not_a_pass(tmp_path):
 
 def test_wrong_option_types_are_rejected(tmp_path):
     root = tmp_path / "src"
-    _write(root, GOOD_DISPATCH)
+    write_fixture(root, GOOD_DISPATCH)
 
     for option in ("include", "exclude", "entry_points"):
         code, document = lint_payload({"path": str(root), option: "not-a-list"})
@@ -200,7 +161,7 @@ def test_health_reports_engine_provenance(server):
 
 def test_lint_endpoint_passes_a_clean_tree(server, tmp_path):
     root = tmp_path / "src"
-    _write(root, GOOD_DISPATCH)
+    write_fixture(root, GOOD_DISPATCH)
 
     status, body = _request(f"{server}/lint", payload={"path": str(root)})
 
@@ -211,7 +172,7 @@ def test_lint_endpoint_passes_a_clean_tree(server, tmp_path):
 
 def test_lint_endpoint_returns_422_for_findings(server, tmp_path):
     root = tmp_path / "src"
-    _write(root, BAD_DISPATCH)
+    write_fixture(root, BAD_DISPATCH)
 
     status, body = _request(f"{server}/lint", payload={"path": str(root)})
 

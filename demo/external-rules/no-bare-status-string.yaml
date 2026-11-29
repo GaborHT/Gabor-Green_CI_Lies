@@ -1,0 +1,23 @@
+# A second opinion, from a different toolchain.
+#
+# Semgrep answers a *different* question than the engine does. It has no call
+# graph, so it cannot tell you that the portal, the API and the batch job all
+# reach this line. What it can do is recognise a pattern that is wrong wherever
+# it appears -- here, a status field assigned as a bare string literal instead of
+# going through a shared constant. That is breadth.
+#
+# The two sources are kept visibly separate: this rule's findings arrive in the
+# `external:` section, carry no trace and no fix site, and are marked
+# `evidence: external` in SARIF. They can add to the gate's verdict; they can
+# never soften it.
+rules:
+  - id: no-bare-status-string
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Status is assigned a bare string literal. One typo in a copy-pasted
+      dispatch body silently widens a state machine. Use a shared constant.
+    metadata:
+      category: correctness
+      confidence: HIGH
+    pattern: $OBJ["status"] = "..."

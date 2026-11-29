@@ -265,8 +265,15 @@ Two consequences worth stating plainly, because both fail silently:
   parent, which is why the committed config can use the portable `"cwd": "."`.
 
 
-Hooks are also collected **at session start**. Adding or editing a hook config
-does not affect the session you are already in; open a new chat to pick it up.
+Hooks are collected **at session start**, and an edited hook config is re-read
+before each tool call. Editing an *existing* hook is therefore live: it was
+observed directly, by changing a hook path mid-session and watching the new path
+execute on the next tool call, with no restart.
+
+What is **not** verified is adding a hook that did not exist when the session
+started. An attempt to probe that never fired, so the honest statement is: assume
+a brand-new hook needs a new session, and verify with the `sessionStart` banner
+rather than assuming either way.
 
 ### The edit is paused, not just reported
 
