@@ -120,6 +120,39 @@ def test_guard_after_dispatch_is_still_reported(tmp_path):
     assert RULE_ID in [f.rule_id for f in report.findings]
 
 
+def test_guard_on_intermediate_hop_protects_the_dispatch(tmp_path):
+    """A guard in a wrapper protects paths that pass through that wrapper."""
+    root = tmp_path / "src"
+    root.mkdir()
+    _write(
+        root,
+        """
+        def require_shipping_label(order):
+            if not order.get("shipping_label"):
+                raise ValueError("no shipping label")
+
+
+        def dispatch(order):
+            order["status"] = "dispatched"
+            return order
+
+
+        def portal_dispatch(order):
+            require_shipping_label(order)
+            return dispatch(order)
+
+
+        def api_dispatch(order):
+            return portal_dispatch(order)
+        """,
+    )
+
+    report = Engine().scan(root)
+
+    assert report.findings == []
+    assert not report.failed()
+
+
 # --------------------------------------------------------------------------- #
 # Determinism
 # --------------------------------------------------------------------------- #

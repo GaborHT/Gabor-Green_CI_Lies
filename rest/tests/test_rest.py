@@ -127,10 +127,11 @@ def test_wrong_option_types_are_rejected(tmp_path):
     root = tmp_path / "src"
     _write(root, GOOD_DISPATCH)
 
-    code, document = lint_payload({"path": str(root), "include": "not-a-list"})
+    for option in ("include", "exclude", "entry_points"):
+        code, document = lint_payload({"path": str(root), option: "not-a-list"})
 
-    assert code == EXIT_ERROR
-    assert "lists of strings" in document["error"]
+        assert code == EXIT_ERROR
+        assert "lists of strings" in document["error"]
 
 
 def test_empty_tree_fails_closed(tmp_path):
@@ -236,3 +237,19 @@ def test_invalid_json_is_a_400(server, tmp_path):
         assert "invalid JSON" in json.loads(exc.read())["error"]
     else:  # pragma: no cover - the request must fail
         pytest.fail("a malformed body must not be accepted")
+
+
+def test_json_array_is_a_400_not_a_lint_request(server):
+    request = urllib.request.Request(
+        f"{server}/lint",
+        data=b'["not", "an", "object"]',
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        urllib.request.urlopen(request, timeout=10)
+    except urllib.error.HTTPError as exc:
+        assert exc.code == 400
+        assert "JSON object" in json.loads(exc.read())["error"]
+    else:  # pragma: no cover - the request must fail
+        pytest.fail("a JSON array must not be accepted as a lint request")

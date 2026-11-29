@@ -12,6 +12,9 @@ That is :func:`test_cli_fails_on_bad_dispatch`.
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -109,6 +112,29 @@ def test_cli_missing_path_is_an_error_not_a_pass(tmp_path, capsys):
     code = main(["lint", "--path", str(tmp_path / "does-not-exist")])
     assert code == EXIT_ERROR
     assert "not found" in capsys.readouterr().err
+
+
+def test_cli_malformed_rules_are_an_error_not_a_pass(tmp_path, capsys):
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    (rules / "bad.yaml").write_text(
+        "rules:\n  - id: BAD\n    kind: nope\n    message: broken\n",
+        encoding="utf-8",
+    )
+
+    code = main(["lint", "--path", str(tmp_path), "--rules", str(rules)])
+
+    assert code == EXIT_ERROR
+    error = capsys.readouterr().err
+    assert "rule error" in error
+    assert "unknown kind" in error
+
+
+def test_cli_rejects_negative_max_findings(tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        main(["lint", "--path", str(tmp_path), "--max-findings", "-1"])
+
+    assert exc.value.code == 2
 
 
 def test_cli_fail_on_is_honoured(tmp_path, capsys):
@@ -304,6 +330,71 @@ def test_cli_detects_guard_after_dispatch(tmp_path, capsys):
 
     code = main(["lint", "--path", str(root)])
     out = capsys.readouterr().out
-
     assert code == EXIT_FINDINGS
     assert RULE_ID in out
+
+
+def test_e2e_ci_flow_blocks_green_but_structurally_bad_patch(tmp_path, capsys):
+    """A real patch, real pytest suite and the shipped CLI decision."""
+    repo = Path(__file__).resolve().parents[2]
+    demo = repo / "demo"
+
+    violating = tmp_path / "violating"
+    shutil.copytree(
+        demo / "project",
+        violating,
+        ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"),
+    )
+    subprocess.run(
+        ["git", "apply", "-p1", str(demo / "patches" / "violating.patch")],
+        cwd=violating,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    tests = subprocess.run(
+        [sys.executable, "-m", "pytest", "tests", "-q"],
+        cwd=violating,
+        capture_output=True,
+        text=True,
+    )
+    assert tests.returncode == 0, tests.stdout + tests.stderr
+
+    violating_code = main([
+        "lint",
+        "--path",
+        str(violating / "src"),
+        "--rules",
+        str(demo / "rules"),
+    ])
+    violating_output = capsys.readouterr().out
+
+    assert violating_code == EXIT_FINDINGS
+    assert "D001_AUDIT_LOG_BEFORE_REFUND" in violating_output
+
+    good = tmp_path / "good"
+    shutil.copytree(
+        demo / "project",
+        good,
+        ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"),
+    )
+    subprocess.run(
+        ["git", "apply", "-p1", str(demo / "patches" / "good.patch")],
+        cwd=good,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    good_code = main([
+        "lint",
+        "--path",
+        str(good / "src"),
+        "--rules",
+        str(demo / "rules"),
+    ])
+    good_output = capsys.readouterr().out
+
+    assert good_code == EXIT_OK, good_output
+    assert "PASS" in good_output
