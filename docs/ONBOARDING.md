@@ -141,14 +141,23 @@ B and names the two entry points whose tests cannot see the difference.
 ### Making the block real
 
 The gate returns exit `1`; whether that stops a merge is a repository setting,
-not something the tool can assert about itself. On GitHub the `demo` and `cli`
+not something the tool can assert about itself. On GitHub the `cli` and `demo`
 jobs must be **required status checks** on the protected branch, otherwise a
 red run is only a red run:
 
 ```
-Settings -> Branches -> your protected branch -> Require status checks to pass
-  require: cli (quality gate), demo (green CI lies)
+Settings -> Rules -> your ruleset -> Require status checks to pass
+  require: cli, demo (green CI lies)
 ```
+
+The names are the jobs' `name:` values from
+[.github/workflows/ci.yml](../.github/workflows/ci.yml), verbatim. They are what
+the Actions tab and the branch-protection picker show, so do not invent a label
+such as `cli (quality gate)` — a required check that matches no job is silently
+ignored, and the branch is then unprotected in practice while looking configured.
+`cli` is the one that matters: it runs `uv run greenci lint` over `core/src`,
+`cli/src`, `rest/src` and `hook/src`. `demo (green CI lies)` is the one that
+proves the seam from the shipped command.
 
 Without that, "the violating patch cannot be merged" is a claim about the tool,
 not about the repository. With it, the exit code and the merge button are the
